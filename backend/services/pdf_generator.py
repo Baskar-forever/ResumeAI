@@ -1,0 +1,81 @@
+"""
+PDF Generator Service.
+Converts rendered HTML to PDF using Playwright (headless Chromium).
+Fast, zero-config, and produces pixel-perfect output.
+"""
+
+import asyncio
+from playwright.async_api import async_playwright
+
+
+# Singleton browser instance for performance (avoid cold start on every request)
+_browser = None
+_playwright = None
+_browser_lock = asyncio.Lock()
+
+
+async def _get_browser():
+    """Get or create a singleton browser instance for performance."""
+    global _browser, _playwright
+    async with _browser_lock:
+        if _browser is not None and _browser.is_connected():
+            return _browser
+
+        try:
+            _playwright = await async_playwright().start()
+            _browser = await _playwright.chromium.launch(headless=True)
+            return _browser
+        except Exception as exc:
+            await shutdown_browser()
+            raise RuntimeError(
+                "Playwright could not launch Chromium. "
+                "On Windows, restart the backend after the event-loop fix. "
+                "If this persists, run `playwright install chromium` and check local permissions."
+            ) from exc
+
+
+async def generate_pdf(html_content: str) -> bytes:
+    """
+    Convert rendered HTML to PDF bytes using Playwright.
+    
+    Args:
+        html_content: Complete HTML string (with CSS) to convert.
+        
+    Returns:
+        PDF file as bytes.
+    """
+    browser = await _get_browser()
+    page = await browser.new_page()
+    
+    try:
+        # Set the HTML content directly (no file I/O needed)
+        await page.set_content(html_content, wait_until="networkidle")
+        
+        # Generate PDF with print-friendly settings
+        pdf_bytes = await page.pdf(
+            format="A4",
+            print_background=True,
+            page_ranges="1-2",
+            margin={
+                "top": "0mm",
+                "right": "0mm",
+                "bottom": "0mm",
+                "left": "0mm",
+            },
+            prefer_css_page_size=True,
+        )
+        
+        return pdf_bytes
+    finally:
+        await page.close()
+
+
+async def shutdown_browser():
+    """Clean up browser instance on app shutdown."""
+    global _browser, _playwright
+    if _browser:
+        await _browser.close()
+    if _playwright:
+        await _playwright.stop()
+    _browser = None
+    _playwright = None

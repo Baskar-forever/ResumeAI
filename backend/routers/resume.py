@@ -1,0 +1,282 @@
+"""
+Resume API Routes.
+Handles resume upload, optimization, and PDF generation.
+"""
+
+import base64
+import io
+import json
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException
+from fastapi.responses import StreamingResponse
+from models.schemas import GenerateRequest, UploadResponse, ResumeData
+from services import pdf_extractor, ai_engine, template_engine, pdf_generator, ai_cloner
+
+router = APIRouter(prefix="/api/resume", tags=["resume"])
+
+
+def _sse_event(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+@router.post("/upload", response_model=UploadResponse)
+async def upload_resume(
+    file: UploadFile = File(None),
+    text: str = Form(None),
+):
+    """
+    Upload a resume PDF or paste text. Returns structured resume data.
+    Accepts either a PDF file upload OR raw text.
+    """
+    if not file and not text:
+        raise HTTPException(400, "Please upload a PDF file or paste resume text.")
+
+    raw_text = ""
+    
+    if file:
+        if not file.filename.lower().endswith(".pdf"):
+            raise HTTPException(400, "Only PDF files are supported.")
+        
+        pdf_bytes = await file.read()
+        if len(pdf_bytes) > 5 * 1024 * 1024:  # 5MB limit
+            raise HTTPException(400, "File too large. Maximum 5MB.")
+        
+        try:
+            raw_text = await pdf_extractor.extract_text_from_pdf(pdf_bytes)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+    else:
+        raw_text = text.strip()
+        if len(raw_text) < 50:
+            raise HTTPException(400, "Resume text is too short. Please provide more content.")
+
+    # Use AI to parse into structured format
+    try:
+        resume_data = await ai_engine.extract_resume_data(raw_text)
+    except Exception as e:
+        raise HTTPException(500, f"AI extraction failed: {str(e)}")
+
+    return UploadResponse(resume_data=resume_data, raw_text=raw_text)
+
+
+@router.post("/generate")
+async def generate_resume(request: GenerateRequest):
+    """
+    The main pipeline: optimize resume for JD, inject into template, generate PDF.
+    Returns PDF file + match analysis as multipart or JSON with download URL.
+    """
+    # Step 1: Analyze the job description
+    try:
+        jd_analysis = await ai_engine.analyze_job_description(request.job_description)
+    except Exception as e:
+        raise HTTPException(500, f"JD analysis failed: {str(e)}")
+
+    # Step 2: Optimize resume content
+    try:
+        optimized = await ai_engine.optimize_resume(
+            request.resume_data, jd_analysis, request.job_description
+        )
+    except Exception as e:
+        raise HTTPException(500, f"Resume optimization failed: {str(e)}")
+
+    # Step 3: Render HTML template
+    try:
+        if request.template_id == "custom" and request.custom_html:
+            html = template_engine.render_custom_template(
+                request.custom_html, optimized.resume
+            )
+        else:
+            html = template_engine.render_template(
+                request.template_id, optimized.resume
+            )
+    except Exception as e:
+        raise HTTPException(500, f"Template rendering failed: {str(e)}")
+
+    # Step 4: Generate PDF
+    try:
+        pdf_bytes = await pdf_generator.generate_pdf(html)
+    except Exception as e:
+        raise HTTPException(500, f"PDF generation failed: {str(e)}")
+
+    # Return both PDF and analysis
+    # We'll return the analysis as headers and PDF as body
+    import base64
+    import json
+
+    response_data = {
+        "match_score": optimized.match_score,
+        "matched_keywords": optimized.matched_keywords,
+        "missing_keywords": optimized.missing_keywords,
+        "suggestions": optimized.suggestions,
+        "pdf_base64": base64.b64encode(pdf_bytes).decode("utf-8"),
+        "optimized_resume": optimized.resume.model_dump(),
+    }
+
+    return response_data
+
+
+@router.post("/generate/stream")
+async def generate_resume_stream(request: GenerateRequest):
+    """
+    Stream real generation progress events and finish with the generate result.
+    """
+
+    async def event_stream():
+        try:
+            yield _sse_event(
+                "status",
+                {
+                    "stage": "analyzing_jd",
+                    "message": "Analyzing job description...",
+                    "progress": 15,
+                },
+            )
+            jd_analysis = await ai_engine.analyze_job_description(request.job_description)
+
+            yield _sse_event(
+                "status",
+                {
+                    "stage": "optimizing_resume",
+                    "message": "Optimizing resume content...",
+                    "progress": 45,
+                },
+            )
+            optimized = await ai_engine.optimize_resume(
+                request.resume_data, jd_analysis, request.job_description
+            )
+
+            yield _sse_event(
+                "status",
+                {
+                    "stage": "rendering_template",
+                    "message": "Applying template design...",
+                    "progress": 70,
+                },
+            )
+            if request.template_id == "custom" and request.custom_html:
+                html = template_engine.render_custom_template(
+                    request.custom_html, optimized.resume
+                )
+            else:
+                html = template_engine.render_template(
+                    request.template_id, optimized.resume
+                )
+
+            yield _sse_event(
+                "status",
+                {
+                    "stage": "generating_pdf",
+                    "message": "Generating PDF...",
+                    "progress": 88,
+                },
+            )
+            pdf_bytes = await pdf_generator.generate_pdf(html)
+
+            response_data = {
+                "match_score": optimized.match_score,
+                "matched_keywords": optimized.matched_keywords,
+                "missing_keywords": optimized.missing_keywords,
+                "suggestions": optimized.suggestions,
+                "pdf_base64": base64.b64encode(pdf_bytes).decode("utf-8"),
+                "optimized_resume": optimized.resume.model_dump(),
+            }
+
+            yield _sse_event(
+                "status",
+                {
+                    "stage": "complete",
+                    "message": "Resume ready.",
+                    "progress": 100,
+                },
+            )
+            yield _sse_event("result", response_data)
+        except Exception as e:
+            yield _sse_event("error", {"message": str(e)})
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post("/clone-layout")
+async def clone_layout(
+    file: UploadFile = File(...),
+):
+    """
+    Upload a resume image/PDF to clone its layout using AI Vision.
+    Returns generated HTML template string.
+    """
+    filename = file.filename.lower()
+    file_bytes = await file.read()
+
+    if len(file_bytes) > 10 * 1024 * 1024:  # 10MB limit
+        raise HTTPException(400, "File too large. Maximum 10MB.")
+
+    # Determine if it's an image or PDF
+    if filename.endswith(".pdf"):
+        # Convert PDF to image first
+        try:
+            image_bytes = await ai_cloner.convert_pdf_to_image(file_bytes)
+            mime_type = "image/png"
+        except Exception as e:
+            raise HTTPException(500, f"PDF to image conversion failed: {str(e)}")
+    elif filename.endswith((".png", ".jpg", ".jpeg", ".webp")):
+        image_bytes = file_bytes
+        if filename.endswith(".png"):
+            mime_type = "image/png"
+        elif filename.endswith(".webp"):
+            mime_type = "image/webp"
+        else:
+            mime_type = "image/jpeg"
+    else:
+        raise HTTPException(400, "Unsupported file format. Use PNG, JPG, or PDF.")
+
+    # Use AI Vision to clone the layout
+    try:
+        html_template = await ai_cloner.clone_layout_from_image(image_bytes, mime_type)
+    except Exception as e:
+        raise HTTPException(500, f"Layout cloning failed: {str(e)}")
+
+    return {"html_template": html_template}
+
+
+@router.post("/preview")
+async def preview_resume(request: GenerateRequest):
+    """
+    Generate HTML preview without creating PDF.
+    Faster for live preview in the browser.
+    """
+    # Analyze & optimize
+    try:
+        jd_analysis = await ai_engine.analyze_job_description(request.job_description)
+        optimized = await ai_engine.optimize_resume(
+            request.resume_data, jd_analysis, request.job_description
+        )
+    except Exception as e:
+        raise HTTPException(500, f"Optimization failed: {str(e)}")
+
+    # Render HTML
+    try:
+        if request.template_id == "custom" and request.custom_html:
+            html = template_engine.render_custom_template(
+                request.custom_html, optimized.resume
+            )
+        else:
+            html = template_engine.render_template(
+                request.template_id, optimized.resume
+            )
+    except Exception as e:
+        raise HTTPException(500, f"Template rendering failed: {str(e)}")
+
+    return {
+        "html": html,
+        "match_score": optimized.match_score,
+        "matched_keywords": optimized.matched_keywords,
+        "missing_keywords": optimized.missing_keywords,
+        "suggestions": optimized.suggestions,
+        "optimized_resume": optimized.resume.model_dump(),
+    }

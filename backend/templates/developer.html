@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>{{ name }} - Resume</title>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+    <style>
+        @page { size: A4; margin: 0; }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Inter', sans-serif; font-size: 9.5pt; line-height: 1.45; color: #e2e8f0; background: #0f172a; }
+        .page { width: 210mm; min-height: 594mm; background: #ffffff; color: #334155; }
+        .dark-header { background: #1e293b; color: #e2e8f0; padding: 16mm 18mm 12mm 18mm; }
+        .dark-header h1 { font-family: 'JetBrains Mono', monospace; font-size: 22pt; font-weight: 700; color: #f8fafc; margin-bottom: 2pt; }
+        .dark-header h1 .prompt { color: #6366f1; }
+        .dark-header .subtitle { font-size: 10pt; color: #94a3b8; font-family: 'JetBrains Mono', monospace; }
+        .contact-row { margin-top: 8pt; font-size: 8.5pt; color: #94a3b8; }
+        .contact-row span { margin-right: 10pt; }
+        .contact-row .sep { color: #475569; margin: 0 4pt; }
+        .body-content { padding: 14mm 18mm 18mm 18mm; }
+        .section { margin-bottom: 12pt; page-break-inside: avoid; }
+        .section-title { font-family: 'JetBrains Mono', monospace; font-size: 10pt; font-weight: 700; color: #6366f1; text-transform: uppercase; letter-spacing: 2pt; margin-bottom: 6pt; padding-bottom: 3pt; border-bottom: 1.5pt solid #e2e8f0; }
+        .profile-summary p { font-size: 9.5pt; color: #475569; line-height: 1.55; }
+        .skills-container { display: block; }
+        .skill-chip { display: inline-block; font-family: 'JetBrains Mono', monospace; font-size: 8pt; color: #6366f1; border: 1pt solid #c7d2fe; padding: 2.5pt 8pt; border-radius: 2pt; margin: 0 4pt 4pt 0; background: #eef2ff; }
+        .experience-item { margin-bottom: 9pt; page-break-inside: avoid; }
+        .exp-header-row { margin-bottom: 1pt; }
+        .exp-title { font-size: 10pt; font-weight: 700; color: #1e293b; }
+        .exp-at { color: #94a3b8; font-size: 9pt; }
+        .exp-company { font-size: 10pt; font-weight: 600; color: #6366f1; }
+        .exp-meta { font-family: 'JetBrains Mono', monospace; font-size: 7.5pt; color: #94a3b8; margin-bottom: 3pt; }
+        .bullet-list { list-style: none; padding-left: 8pt; }
+        .bullet-list li { font-size: 9pt; margin-bottom: 2pt; position: relative; padding-left: 12pt; color: #475569; }
+        .bullet-list li:before { content: "→"; position: absolute; left: 0; color: #6366f1; font-family: 'JetBrains Mono', monospace; font-size: 9pt; }
+        .project-item { margin-bottom: 7pt; padding: 6pt 8pt; background: #f8fafc; border-left: 2.5pt solid #6366f1; border-radius: 0 3pt 3pt 0; page-break-inside: avoid; }
+        .proj-name { font-family: 'JetBrains Mono', monospace; font-size: 9.5pt; font-weight: 700; color: #1e293b; }
+        .proj-tech { font-family: 'JetBrains Mono', monospace; font-size: 7.5pt; color: #6366f1; background: #eef2ff; padding: 1pt 5pt; border-radius: 2pt; margin-left: 4pt; }
+        .proj-desc { font-size: 9pt; color: #64748b; margin: 2pt 0; }
+        .edu-item { margin-bottom: 5pt; }
+        .edu-degree { font-size: 10pt; font-weight: 700; color: #1e293b; }
+        .edu-institution { font-size: 9pt; color: #6366f1; }
+        .edu-meta { font-family: 'JetBrains Mono', monospace; font-size: 7.5pt; color: #94a3b8; }
+        .achievements-list { list-style: none; padding: 0; }
+        .achievements-list li { font-size: 9pt; color: #475569; margin-bottom: 3pt; padding-left: 14pt; position: relative; }
+        .achievements-list li:before { content: "⚡"; position: absolute; left: 0; font-size: 8pt; }
+    </style>
+</head>
+<body>
+<div class="page">
+    <div class="dark-header">
+        <h1><span class="prompt">$</span> {{ name }}</h1>
+        <div class="subtitle">{% if experience %}{{ experience[0].job_title }}{% endif %}</div>
+        <div class="contact-row">
+            {% if email %}<span>{{ email }}</span>{% endif %}
+            {% if phone %}<span class="sep">|</span><span>{{ phone }}</span>{% endif %}
+            {% if location %}<span class="sep">|</span><span>{{ location }}</span>{% endif %}
+            {% if linkedin %}<span class="sep">|</span><span>{{ linkedin }}</span>{% endif %}
+            {% if github %}<span class="sep">|</span><span>{{ github }}</span>{% endif %}
+            {% if portfolio %}<span class="sep">|</span><span>{{ portfolio }}</span>{% endif %}
+        </div>
+    </div>
+    <div class="body-content">
+        {% if profile_summary %}<div class="section"><h2 class="section-title">// Profile Summary</h2><div class="profile-summary"><p>{{ profile_summary }}</p></div></div>{% endif %}
+        {% if core_skills %}<div class="section"><h2 class="section-title">// Core Skills</h2><div class="skills-container">{% for skill in core_skills %}<span class="skill-chip">{{ skill }}</span>{% endfor %}</div></div>{% endif %}
+        {% if experience %}<div class="section"><h2 class="section-title">// Experience</h2>{% for exp in experience %}<div class="experience-item"><div class="exp-header-row"><span class="exp-title">{{ exp.job_title }}</span> <span class="exp-at">@</span> <span class="exp-company">{{ exp.company }}</span></div><div class="exp-meta">{% if exp.location %}{{ exp.location }} · {% endif %}{{ exp.start_date }} → {{ exp.end_date }}</div>{% if exp.bullets %}<ul class="bullet-list">{% for bullet in exp.bullets %}<li>{{ bullet }}</li>{% endfor %}</ul>{% endif %}</div>{% endfor %}</div>{% endif %}
+        {% if key_projects %}<div class="section"><h2 class="section-title">// Key Projects</h2>{% for proj in key_projects %}<div class="project-item"><span class="proj-name">{{ proj.name }}</span>{% if proj.tech_stack %}<span class="proj-tech">{{ proj.tech_stack }}</span>{% endif %}{% if proj.description %}<div class="proj-desc">{{ proj.description }}</div>{% endif %}{% if proj.bullets %}<ul class="bullet-list">{% for bullet in proj.bullets %}<li>{{ bullet }}</li>{% endfor %}</ul>{% endif %}</div>{% endfor %}</div>{% endif %}
+        {% if education %}<div class="section"><h2 class="section-title">// Education</h2>{% for edu in education %}<div class="edu-item"><span class="edu-degree">{{ edu.degree }}</span> <span class="edu-institution">— {{ edu.institution }}</span><div class="edu-meta">{% if edu.start_date %}{{ edu.start_date }} → {% endif %}{{ edu.end_date }}{% if edu.gpa %} · GPA: {{ edu.gpa }}{% endif %}</div></div>{% endfor %}</div>{% endif %}
+        {% if achievements %}<div class="section"><h2 class="section-title">// Achievements &amp; Awards</h2><ul class="achievements-list">{% for a in achievements %}<li>{{ a }}</li>{% endfor %}</ul></div>{% endif %}
+    </div>
+</div>
+</body>
+</html>
