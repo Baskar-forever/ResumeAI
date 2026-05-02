@@ -20,7 +20,7 @@ export default function ResultScreen({
   useEffect(() => {
     // Animate score counting up
     let current = 0;
-    const target = result.match_score;
+    const target = result.real_score;
     const step = target / 40;
     const interval = setInterval(() => {
       current += step;
@@ -31,12 +31,12 @@ export default function ResultScreen({
       setScoreAnimated(Math.round(current));
     }, 25);
     return () => clearInterval(interval);
-  }, [result.match_score]);
+  }, [result.real_score]);
 
   const scoreColor =
-    result.match_score >= 80
+    result.real_score >= 80
       ? "#10b981"
-      : result.match_score >= 60
+      : result.real_score >= 60
         ? "#f59e0b"
         : "#f43f5e";
 
@@ -59,7 +59,6 @@ export default function ResultScreen({
       </div>
 
       <div className="result-grid">
-        {/* Match Score */}
         <div className="score-card">
           <div className="score-circle">
             <svg viewBox="0 0 100 100" className="score-svg">
@@ -89,21 +88,52 @@ export default function ResultScreen({
               <span className="score-number" style={{ color: scoreColor }}>
                 {scoreAnimated}%
               </span>
-              <span className="score-label">Match</span>
+              <span className="score-label">Real Score</span>
             </div>
           </div>
           <p className="score-desc">
-            {result.match_score >= 80
+            {result.real_score >= 80
               ? "Excellent match! Your resume is well-aligned with this role."
-              : result.match_score >= 60
+              : result.real_score >= 60
                 ? "Good match. Consider addressing the missing keywords below."
                 : "Fair match. Review the suggestions to improve your fit."}
           </p>
+          <div className="score-metrics">
+            <div className="score-metric">
+              <span>Keyword score</span>
+              <strong>{result.evaluation.keyword_score}%</strong>
+            </div>
+            <div className="score-metric">
+              <span>Semantic score</span>
+              <strong>{result.evaluation.semantic_score}%</strong>
+            </div>
+            <div className="score-metric">
+              <span>LLM self-score</span>
+              <strong>{result.llm_score}%</strong>
+            </div>
+          </div>
         </div>
 
-        {/* Keywords Analysis */}
         <div className="keywords-card">
-          <h3>Keyword Analysis</h3>
+          <h3>Explainable Evaluation</h3>
+          <div className="evaluation-strip">
+            <div className="evaluation-pill">
+              <span>Summary</span>
+              <strong>{result.evaluation.summary_semantic_score}%</strong>
+            </div>
+            <div className="evaluation-pill">
+              <span>Experience</span>
+              <strong>{result.evaluation.experience_semantic_score}%</strong>
+            </div>
+            <div className="evaluation-pill">
+              <span>Semantic method</span>
+              <strong>
+                {result.evaluation.semantic_method === "azure_openai_embeddings"
+                  ? "Embeddings"
+                  : "Fallback"}
+              </strong>
+            </div>
+          </div>
           
           {result.matched_keywords.length > 0 && (
             <div className="keyword-group">
@@ -137,7 +167,86 @@ export default function ResultScreen({
         </div>
       </div>
 
-      {/* Suggestions */}
+      {(result.changes.updated_summary ||
+        result.changes.updated_bullets.length > 0 ||
+        result.changes.added_keywords.length > 0 ||
+        result.changes.reordered_skills.length > 0) && (
+        <div className="changes-card">
+          <h3>What Changed</h3>
+
+          {result.changes.updated_summary && (
+            <div className="change-block">
+              <div className="change-header">
+                <span className="change-badge modified">Modified</span>
+                <strong>Profile Summary</strong>
+              </div>
+              <div className="change-copy">
+                <p className="change-before">{result.changes.updated_summary.before}</p>
+                <p className="change-after">{result.changes.updated_summary.after}</p>
+              </div>
+            </div>
+          )}
+
+          {result.changes.updated_bullets.length > 0 && (
+            <div className="change-block">
+              <div className="change-header">
+                <strong>Updated Bullets</strong>
+              </div>
+              <div className="change-list">
+                {result.changes.updated_bullets.map((change, index) => (
+                  <div
+                    key={`${change.context}-${index}`}
+                    className={`change-item ${change.change_type}`}
+                  >
+                    <div className="change-meta">
+                      <span className={`change-badge ${change.change_type}`}>
+                        {change.change_type === "added" ? "Added" : "Modified"}
+                      </span>
+                      <strong>{change.context}</strong>
+                    </div>
+                    {change.before && <p className="change-before">{change.before}</p>}
+                    <p className="change-after">{change.after}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {result.changes.added_keywords.length > 0 && (
+            <div className="change-block">
+              <div className="change-header">
+                <strong>New JD Keywords Added</strong>
+              </div>
+              <div className="keyword-tags">
+                {result.changes.added_keywords.map((keyword) => (
+                  <span key={keyword} className="keyword-tag added">
+                    {keyword}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {result.changes.reordered_skills.length > 0 && (
+            <div className="change-block">
+              <div className="change-header">
+                <strong>Reordered Skills</strong>
+              </div>
+              <div className="reorder-list">
+                {result.changes.reordered_skills.map((change) => (
+                  <div key={`${change.skill}-${change.to_position}`} className="reorder-item">
+                    <span>{change.skill}</span>
+                    <strong>
+                      {change.from_position} → {change.to_position}
+                    </strong>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {result.suggestions.length > 0 && (
         <div className="suggestions-card">
           <h3>💡 Improvement Suggestions</h3>
@@ -149,7 +258,6 @@ export default function ResultScreen({
         </div>
       )}
 
-      {/* Action Buttons */}
       <div className="result-actions">
         <button
           className={`download-btn ${downloaded ? "downloaded" : ""}`}

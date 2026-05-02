@@ -1,4 +1,4 @@
-const API_BASE = "http://localhost:8000/api";
+const API_BASE = "/api";
 
 export interface ResumeData {
   name: string;
@@ -56,11 +56,49 @@ export interface TemplateInfo {
 
 export interface GenerateResult {
   match_score: number;
+  llm_score: number;
+  real_score: number;
   matched_keywords: string[];
   missing_keywords: string[];
   suggestions: string[];
+  evaluation: EvaluationBreakdown;
+  changes: ChangeSummary;
   pdf_base64: string;
   optimized_resume: ResumeData;
+}
+
+export interface EvaluationBreakdown {
+  llm_score: number;
+  real_score: number;
+  keyword_score: number;
+  semantic_score: number;
+  summary_semantic_score: number;
+  experience_semantic_score: number;
+  semantic_method: string;
+  matched_keywords: string[];
+  missing_keywords: string[];
+}
+
+export interface TextChange {
+  change_type: "added" | "modified";
+  section: string;
+  context: string;
+  before: string;
+  after: string;
+}
+
+export interface SkillReorderChange {
+  skill: string;
+  from_position: number;
+  to_position: number;
+}
+
+export interface ChangeSummary {
+  updated_summary: TextChange | null;
+  updated_bullets: TextChange[];
+  added_keywords: string[];
+  reordered_skills: SkillReorderChange[];
+  diff_stats: Record<string, number>;
 }
 
 export interface UploadResponse {

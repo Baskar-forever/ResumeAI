@@ -5,9 +5,11 @@ Main entry point.
 
 import asyncio
 import os
+from pathlib import Path
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -39,7 +41,7 @@ app = FastAPI(
 # CORS — allow frontend dev server
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173","https://c9f4-157-51-107-42.ngrok-free.ap"],
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "https://resumeai.works", "https://www.resumeai.works", "http://resumeai.works", "http://www.resumeai.works"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -54,6 +56,11 @@ app.include_router(templates.router)
 async def health_check():
     """Health check endpoint."""
     return {"status": "healthy", "service": "AI Resume Tailoring Tool"}
+
+
+frontend_dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+if frontend_dist.exists():
+    app.mount("/", StaticFiles(directory=frontend_dist, html=True), name="frontend")
 
 
 if __name__ == "__main__":

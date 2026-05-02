@@ -1,80 +1,125 @@
-# ResumeAI 🚀
+# ResumeAI
 
-An AI-powered web application that helps you create, tailor, and generate professional resumes. Built with a modern FastAPI backend and a responsive React frontend, ResumeAI leverages advanced AI to optimize your resume content and Playwright for pixel-perfect PDF generation.
+ResumeAI is an AI resume tailoring app with an explainable evaluation layer. It does not just ask an LLM to invent a score. It now returns:
 
-## ✨ Features
+- a deterministic `real_score`
+- the LLM's own `llm_score` for comparison
+- matched and missing JD keywords
+- a human-readable diff showing what changed in the optimized resume
 
-- **AI Resume Tailoring:** Automatically optimize your resume content to match specific job descriptions using Azure OpenAI.
-- **Multiple Templates:** Choose from beautifully crafted templates (Modern, Classic, Developer) to suit your industry.
-- **High-Fidelity PDF Generation:** Uses Playwright to render your resume perfectly, ensuring the downloaded PDF looks exactly like the web preview.
-- **Modern User Interface:** A sleek, responsive, and dynamic frontend built with React and Vite.
-- **FastAPI Backend:** High-performance asynchronous backend for handling PDF processing and AI requests.
+## What Makes It Useful
 
-## 🛠️ Technology Stack
+- **Explainable scoring:** `real_score = 0.6 * keyword_score + 0.4 * semantic_score`
+- **Deterministic keyword match:** JD skills/keywords are matched against resume evidence, not guessed by the model
+- **Semantic alignment:** JD text is compared against the resume summary and experience using embeddings when configured
+- **Diff view:** the API returns updated bullets, added JD keywords, and reordered skills
+- **Caching:** repeated resume parsing and JD analysis are cached in memory by text hash
+- **PDF output:** Playwright renders the final resume to a consistent downloadable PDF
 
-### Backend
-- **Python 3.10+**
-- **FastAPI** for the REST API
-- **Playwright** for rendering and generating PDFs from HTML
-- **Azure OpenAI** for intelligent resume content generation
-- **Jinja2** for HTML template rendering
+## Scoring Model
 
-### Frontend
-- **React 18** with **TypeScript**
-- **Vite** for fast building and development
-- **Vanilla CSS** for flexible, modern styling
+ResumeAI now returns two scores:
 
-## 🚀 Getting Started
+- `llm_score`: the model's self-reported score from the optimization step
+- `real_score`: the backend's explainable score used by the UI
 
-### Prerequisites
-- Node.js (v18+)
-- Python (3.10+)
-- Azure OpenAI API key
+`real_score` is computed as:
 
-### 1. Clone the repository
-```bash
-git clone https://github.com/Baskar-forever/ResumeAI.git
-cd ResumeAI
+```text
+real_score = 0.6 * keyword_score + 0.4 * semantic_score
 ```
 
-### 2. Backend Setup
-Navigate to the backend directory and set up your virtual environment:
+Keyword score is based on exact JD term coverage.
+
+Semantic score compares:
+
+- job description vs resume summary
+- job description vs resume experience/projects
+
+When `AZURE_OPENAI_EMBEDDING_DEPLOYMENT` is configured, semantic scoring uses Azure OpenAI embeddings plus cosine similarity. If that deployment is not configured, the backend falls back to deterministic token overlap so the pipeline still works.
+
+## API Response Shape
+
+`/api/resume/generate` now returns:
+
+```json
+{
+  "match_score": 78,
+  "llm_score": 85,
+  "real_score": 78,
+  "matched_keywords": ["Python", "FastAPI", "AWS"],
+  "missing_keywords": ["Kubernetes"],
+  "evaluation": {
+    "keyword_score": 72,
+    "semantic_score": 86,
+    "summary_semantic_score": 82,
+    "experience_semantic_score": 88,
+    "semantic_method": "azure_openai_embeddings"
+  },
+  "changes": {
+    "updated_bullets": [],
+    "added_keywords": ["FastAPI", "AWS"],
+    "reordered_skills": []
+  },
+  "optimized_resume": {},
+  "pdf_base64": "..."
+}
+```
+
+## Stack
+
+### Backend
+- Python 3.10+
+- FastAPI
+- Azure OpenAI
+- DeepDiff
+- Playwright
+- Jinja2
+
+### Frontend
+- React
+- TypeScript
+- Vite
+
+## Setup
+
+### Prerequisites
+- Node.js 18+
+- Python 3.10+
+- Azure OpenAI access
+
+### Backend
 
 ```bash
 cd backend
 python -m venv venv
-source venv/bin/activate  # On Windows use `venv\Scripts\activate`
+source venv/bin/activate
 pip install -r requirements.txt
 playwright install chromium
-```
-
-Set up your environment variables:
-Create a `.env` file in the `backend` directory and add your keys:
-```env
-AZURE_OPENAI_API_KEY=your_api_key_here
-AZURE_OPENAI_ENDPOINT=your_endpoint_here
-```
-
-Start the backend server:
-```bash
 uvicorn main:app --reload
 ```
 
-### 3. Frontend Setup
-Open a new terminal, navigate to the frontend directory, and install dependencies:
+Create `backend/.env`:
+
+```env
+AZURE_OPENAI_API_KEY=your_key
+AZURE_OPENAI_ENDPOINT=your_endpoint
+AZURE_OPENAI_DEPLOYMENT=your_chat_deployment
+AZURE_OPENAI_API_VERSION=2024-12-01-preview
+AZURE_OPENAI_EMBEDDING_DEPLOYMENT=your_embedding_deployment
+```
+
+### Frontend
 
 ```bash
 cd frontend
 npm install
-```
-
-Start the Vite development server:
-```bash
 npm run dev
 ```
 
-### 4. Open the App
-Visit `http://localhost:5173` in your browser to start building your resume!
+Open `http://localhost:5173`.
 
-## 📝 License
-This project is open-source and available under the [MIT License](LICENSE).
+## Notes
+
+- JD analysis and resume parsing are cached. Optimization is intentionally not cached because it depends on both documents and template choices.
+- The UI highlights additions in green and modifications in yellow so users can see exactly what changed instead of trusting a black-box output.

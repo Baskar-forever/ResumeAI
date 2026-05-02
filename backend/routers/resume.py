@@ -4,18 +4,71 @@ Handles resume upload, optimization, and PDF generation.
 """
 
 import base64
-import io
 import json
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from fastapi.responses import StreamingResponse
-from models.schemas import GenerateRequest, UploadResponse, ResumeData
-from services import pdf_extractor, ai_engine, template_engine, pdf_generator, ai_cloner
+from models.schemas import GenerateRequest, UploadResponse, GenerateResponse, PreviewResponse
+from services import pdf_extractor, ai_engine, template_engine, pdf_generator, ai_cloner, evaluator
 
 router = APIRouter(prefix="/api/resume", tags=["resume"])
 
 
 def _sse_event(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+def _merge_unique_strings(*groups: list[str]) -> list[str]:
+    seen: set[str] = set()
+    merged: list[str] = []
+    for group in groups:
+        for value in group:
+            normalized = value.strip().lower()
+            if not normalized or normalized in seen:
+                continue
+            seen.add(normalized)
+            merged.append(value.strip())
+    return merged
+
+
+def _build_generation_response(
+    original_resume,
+    optimized,
+    jd_analysis,
+    job_description: str,
+    pdf_bytes: bytes | None = None,
+) -> dict:
+    evaluation = evaluator.compute_resume_evaluation(
+        optimized.resume,
+        jd_analysis,
+        job_description,
+        llm_score=optimized.match_score,
+    )
+    changes = evaluator.build_diff_summary(
+        original_resume,
+        optimized.resume,
+        jd_analysis.required_skills + jd_analysis.keywords,
+    )
+    suggestions = _merge_unique_strings(
+        evaluator.build_evaluation_suggestions(evaluation),
+        optimized.suggestions,
+    )
+
+    response = {
+        "match_score": evaluation["real_score"],
+        "llm_score": evaluation["llm_score"],
+        "real_score": evaluation["real_score"],
+        "matched_keywords": evaluation["matched_keywords"],
+        "missing_keywords": evaluation["missing_keywords"],
+        "suggestions": suggestions,
+        "evaluation": evaluation,
+        "changes": changes,
+        "optimized_resume": optimized.resume.model_dump(),
+    }
+
+    if pdf_bytes is not None:
+        response["pdf_base64"] = base64.b64encode(pdf_bytes).decode("utf-8")
+
+    return response
 
 
 @router.post("/upload", response_model=UploadResponse)
@@ -58,7 +111,7 @@ async def upload_resume(
     return UploadResponse(resume_data=resume_data, raw_text=raw_text)
 
 
-@router.post("/generate")
+@router.post("/generate", response_model=GenerateResponse)
 async def generate_resume(request: GenerateRequest):
     """
     The main pipeline: optimize resume for JD, inject into template, generate PDF.
@@ -97,21 +150,13 @@ async def generate_resume(request: GenerateRequest):
     except Exception as e:
         raise HTTPException(500, f"PDF generation failed: {str(e)}")
 
-    # Return both PDF and analysis
-    # We'll return the analysis as headers and PDF as body
-    import base64
-    import json
-
-    response_data = {
-        "match_score": optimized.match_score,
-        "matched_keywords": optimized.matched_keywords,
-        "missing_keywords": optimized.missing_keywords,
-        "suggestions": optimized.suggestions,
-        "pdf_base64": base64.b64encode(pdf_bytes).decode("utf-8"),
-        "optimized_resume": optimized.resume.model_dump(),
-    }
-
-    return response_data
+    return _build_generation_response(
+        request.resume_data,
+        optimized,
+        jd_analysis,
+        request.job_description,
+        pdf_bytes=pdf_bytes,
+    )
 
 
 @router.post("/generate/stream")
@@ -171,14 +216,13 @@ async def generate_resume_stream(request: GenerateRequest):
             )
             pdf_bytes = await pdf_generator.generate_pdf(html)
 
-            response_data = {
-                "match_score": optimized.match_score,
-                "matched_keywords": optimized.matched_keywords,
-                "missing_keywords": optimized.missing_keywords,
-                "suggestions": optimized.suggestions,
-                "pdf_base64": base64.b64encode(pdf_bytes).decode("utf-8"),
-                "optimized_resume": optimized.resume.model_dump(),
-            }
+            response_data = _build_generation_response(
+                request.resume_data,
+                optimized,
+                jd_analysis,
+                request.job_description,
+                pdf_bytes=pdf_bytes,
+            )
 
             yield _sse_event(
                 "status",
@@ -244,7 +288,7 @@ async def clone_layout(
     return {"html_template": html_template}
 
 
-@router.post("/preview")
+@router.post("/preview", response_model=PreviewResponse)
 async def preview_resume(request: GenerateRequest):
     """
     Generate HTML preview without creating PDF.
@@ -272,11 +316,11 @@ async def preview_resume(request: GenerateRequest):
     except Exception as e:
         raise HTTPException(500, f"Template rendering failed: {str(e)}")
 
-    return {
-        "html": html,
-        "match_score": optimized.match_score,
-        "matched_keywords": optimized.matched_keywords,
-        "missing_keywords": optimized.missing_keywords,
-        "suggestions": optimized.suggestions,
-        "optimized_resume": optimized.resume.model_dump(),
-    }
+    response_data = _build_generation_response(
+        request.resume_data,
+        optimized,
+        jd_analysis,
+        request.job_description,
+    )
+    response_data["html"] = html
+    return response_data

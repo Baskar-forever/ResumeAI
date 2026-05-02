@@ -23,7 +23,11 @@ async def _get_browser():
 
         try:
             _playwright = await async_playwright().start()
-            _browser = await _playwright.chromium.launch(headless=True)
+            _browser = await _playwright.chromium.launch(
+                headless=True,
+                args=["--no-sandbox", "--disable-dev-shm-usage"],
+                timeout=60000,
+            )
             return _browser
         except Exception as exc:
             await shutdown_browser()

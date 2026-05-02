@@ -74,10 +74,48 @@ class JDAnalysis(BaseModel):
 class OptimizedResult(BaseModel):
     """Result from the AI optimization step."""
     resume: ResumeData
-    match_score: int = Field(..., ge=0, le=100, description="Keyword match percentage 0-100")
+    match_score: int = Field(..., ge=0, le=100, description="LLM self-reported score 0-100")
     matched_keywords: list[str] = Field(default_factory=list, description="Keywords found in resume")
     missing_keywords: list[str] = Field(default_factory=list, description="Keywords missing from resume")
     suggestions: list[str] = Field(default_factory=list, description="Additional improvement suggestions")
+
+
+class EvaluationBreakdown(BaseModel):
+    """Explainable scoring details returned to the frontend."""
+    llm_score: int = Field(..., ge=0, le=100)
+    real_score: int = Field(..., ge=0, le=100)
+    keyword_score: int = Field(..., ge=0, le=100)
+    semantic_score: int = Field(..., ge=0, le=100)
+    summary_semantic_score: int = Field(..., ge=0, le=100)
+    experience_semantic_score: int = Field(..., ge=0, le=100)
+    semantic_method: str = Field(..., description="azure_openai_embeddings or token_overlap_fallback")
+    matched_keywords: list[str] = Field(default_factory=list)
+    missing_keywords: list[str] = Field(default_factory=list)
+
+
+class TextChange(BaseModel):
+    """Human-readable text diff item."""
+    change_type: str = Field(..., description="added or modified")
+    section: str
+    context: str
+    before: str = ""
+    after: str = ""
+
+
+class SkillReorderChange(BaseModel):
+    """A core skill that moved earlier in the optimized resume."""
+    skill: str
+    from_position: int = Field(..., ge=1)
+    to_position: int = Field(..., ge=1)
+
+
+class ChangeSummary(BaseModel):
+    """Readable summary of what changed between resume versions."""
+    updated_summary: Optional[TextChange] = None
+    updated_bullets: list[TextChange] = Field(default_factory=list)
+    added_keywords: list[str] = Field(default_factory=list)
+    reordered_skills: list[SkillReorderChange] = Field(default_factory=list)
+    diff_stats: dict[str, int] = Field(default_factory=dict)
 
 
 class GenerateRequest(BaseModel):
@@ -86,6 +124,25 @@ class GenerateRequest(BaseModel):
     job_description: str
     template_id: str = Field("classic", description="Template ID: classic, modern, developer, or custom")
     custom_html: Optional[str] = Field(None, description="Custom HTML template from AI cloner")
+
+
+class PreviewResponse(BaseModel):
+    """Response for HTML preview generation."""
+    html: Optional[str] = Field(None, description="Rendered HTML preview")
+    match_score: int = Field(..., ge=0, le=100, description="Alias of the real explainable score")
+    llm_score: int = Field(..., ge=0, le=100)
+    real_score: int = Field(..., ge=0, le=100)
+    matched_keywords: list[str] = Field(default_factory=list)
+    missing_keywords: list[str] = Field(default_factory=list)
+    suggestions: list[str] = Field(default_factory=list)
+    evaluation: EvaluationBreakdown
+    changes: ChangeSummary
+    optimized_resume: ResumeData
+
+
+class GenerateResponse(PreviewResponse):
+    """Response for PDF generation."""
+    pdf_base64: str = Field(..., description="Base64-encoded PDF output")
 
 
 class UploadResponse(BaseModel):

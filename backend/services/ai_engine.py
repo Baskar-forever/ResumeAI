@@ -6,6 +6,8 @@ Uses GPT-5.3-chat via Azure OpenAI.
 
 import json
 import os
+import hashlib
+from collections import OrderedDict
 from openai import AzureOpenAI
 from dotenv import load_dotenv
 from models.schemas import ResumeData, JDAnalysis, OptimizedResult
@@ -14,6 +16,9 @@ load_dotenv()
 
 # Lazy singleton — avoids module-level initialization issues
 _client = None
+_resume_cache: OrderedDict[str, dict] = OrderedDict()
+_jd_cache: OrderedDict[str, dict] = OrderedDict()
+CACHE_MAXSIZE = int(os.getenv("AI_CACHE_MAXSIZE", "100"))
 
 def _get_client() -> AzureOpenAI:
     global _client
@@ -26,6 +31,25 @@ def _get_client() -> AzureOpenAI:
     return _client
 
 DEPLOYMENT = os.getenv("AZURE_OPENAI_DEPLOYMENT", "gpt-5.3-chat")
+
+
+def _hash_text(text: str) -> str:
+    return hashlib.md5(text.encode("utf-8")).hexdigest()
+
+
+def _cache_get(cache: OrderedDict[str, dict], key: str) -> dict | None:
+    value = cache.get(key)
+    if value is None:
+        return None
+    cache.move_to_end(key)
+    return value
+
+
+def _cache_set(cache: OrderedDict[str, dict], key: str, value: dict) -> None:
+    cache[key] = value
+    cache.move_to_end(key)
+    while len(cache) > CACHE_MAXSIZE:
+        cache.popitem(last=False)
 
 
 def _call_llm(system_prompt: str, user_prompt: str, temperature: float | None = None) -> str:
@@ -189,6 +213,11 @@ async def extract_resume_data(raw_text: str) -> ResumeData:
     """
     Parse raw resume text into structured ResumeData JSON using the LLM.
     """
+    cache_key = _hash_text(raw_text)
+    cached = _cache_get(_resume_cache, cache_key)
+    if cached is not None:
+        return ResumeData(**cached)
+
     system_prompt = """You are an expert resume parser. Extract ALL information from the resume text into a structured JSON format.
     
 Return a JSON object with EXACTLY these fields:
@@ -249,6 +278,7 @@ Make sure the resumme should 2 pages
     
     result_json = _call_llm(system_prompt, user_prompt)
     data = _normalize_resume_payload(_load_llm_json(result_json))
+    _cache_set(_resume_cache, cache_key, data)
     return ResumeData(**data)
 
 
@@ -256,6 +286,11 @@ async def analyze_job_description(jd_text: str) -> JDAnalysis:
     """
     Analyze a job description to extract key requirements, skills, and keywords.
     """
+    cache_key = _hash_text(jd_text)
+    cached = _cache_get(_jd_cache, cache_key)
+    if cached is not None:
+        return JDAnalysis(**cached)
+
     system_prompt = """You are an expert job description analyst. Analyze the job description and extract structured information.
 
 Return a JSON object with EXACTLY these fields:
@@ -280,6 +315,7 @@ Rules:
     
     result_json = _call_llm(system_prompt, user_prompt)
     data = _normalize_jd_analysis_payload(_load_llm_json(result_json))
+    _cache_set(_jd_cache, cache_key, data)
     return JDAnalysis(**data)
 
 
