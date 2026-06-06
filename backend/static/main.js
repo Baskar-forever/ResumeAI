@@ -152,18 +152,19 @@ btnNext2.addEventListener('click', () => {
     updateView();
 });
 
-// --- Step 3: Template ---
+// --- Step 3: Updated Template Rendering ---
 function renderTemplates() {
     templateGrid.innerHTML = TEMPLATES.map(tmpl => `
-        <div onclick="selectTemplate('${tmpl.id}')" class="rounded-xl border-2 cursor-pointer overflow-hidden ${selectedTemplateId === tmpl.id ? 'border-slate-900 ring-4 ring-slate-900/10' : 'border-slate-200'}">
-            <div class="h-48 ${tmpl.color} flex flex-col p-4">
-                <div class="w-1/2 h-4 bg-slate-300 rounded mb-4"></div>
-                <div class="w-full h-2 bg-slate-200 rounded mb-2"></div>
-                <div class="w-3/4 h-2 bg-slate-200 rounded mb-6"></div>
+        <div onclick="selectTemplate('${tmpl.id}')" class="flex flex-col rounded-xl border-2 cursor-pointer overflow-hidden transition-all duration-200 ${selectedTemplateId === tmpl.id ? 'border-slate-900 ring-2 ring-slate-900/10' : 'border-slate-200'}">
+            <!-- Preview Box: Shrinks to save space on mobile -->
+            <div class="h-24 ${tmpl.color} flex-shrink-0 flex flex-col p-2">
+                <div class="w-1/2 h-2 bg-slate-300 rounded mb-2"></div>
+                <div class="w-full h-1.5 bg-slate-200 rounded mb-1"></div>
             </div>
-            <div class="p-4 bg-white border-t border-slate-100">
-                <h3 class="font-semibold">${tmpl.name}</h3>
-                <p class="text-xs text-slate-500">${tmpl.type}</p>
+            <!-- Name Area: Always rendered -->
+            <div class="p-3 bg-white border-t border-slate-100 flex-grow">
+                <h3 class="font-semibold text-sm text-slate-900">${tmpl.name}</h3>
+                <p class="text-[10px] text-slate-500 uppercase">${tmpl.type}</p>
             </div>
         </div>
     `).join('');
