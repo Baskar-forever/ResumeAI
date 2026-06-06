@@ -1,17 +1,23 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ResumeAI - Land More Interviews</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22><rect width=%2224%22 height=%2224%22 rx=%226%22 fill=%22%230f172a%22/><g fill=%22none%22 stroke=%22white%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22 transform=%22translate(4,4) scale(0.66)%22><path d=%22M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z%22/><polyline points=%2214 2 14 8 20 8%22/><line x1=%2216%22 y1=%2213%22 x2=%228%22 y2=%2213%22/><line x1=%2216%22 y1=%2217%22 x2=%228%22 y2=%2217%22/><line x1=%2210%22 y1=%229%22 x2=%228%22 y2=%229%22/></g></svg>">
+    <link rel="icon"
+        href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22><rect width=%2224%22 height=%2224%22 rx=%226%22 fill=%22%230f172a%22/><g fill=%22none%22 stroke=%22white%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22 transform=%22translate(4,4) scale(0.66)%22><path d=%22M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z%22/><polyline points=%2214 2 14 8 20 8%22/><line x1=%2216%22 y1=%2213%22 x2=%228%22 y2=%2213%22/><line x1=%2216%22 y1=%2217%22 x2=%228%22 y2=%2217%22/><line x1=%2210%22 y1=%229%22 x2=%228%22 y2=%229%22/></g></svg>">
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/lucide@latest"></script>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-        body { font-family: 'Inter', sans-serif; }
+
+        body {
+            font-family: 'Inter', sans-serif;
+        }
     </style>
 </head>
+
 <body class="bg-slate-50 text-slate-900 selection:bg-indigo-100 selection:text-indigo-900 antialiased">
 
     <nav class="container mx-auto px-6 py-4 flex justify-between items-center">
@@ -20,81 +26,124 @@
                 <i data-lucide="file-text" class="w-4 h-4 text-white"></i>
             </div>
             <span class="text-xl font-bold tracking-tight">ResumeAI</span>
-            <span class="ml-2 px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-[10px] font-bold uppercase tracking-wider">Beta</span>
+            <span
+                class="ml-2 px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-[10px] font-bold uppercase tracking-wider">Beta</span>
         </div>
         <div>
-            <a href="/app" class="hidden md:inline-flex items-center justify-center px-4 py-2 text-sm font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition-colors">
+            <a href="/app"
+                class="hidden md:inline-flex items-center justify-center px-4 py-2 text-sm font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition-colors">
                 Go to App
             </a>
         </div>
     </nav>
 
     <!-- Replace your current <header> section with this: -->
-<header class="container mx-auto px-6 py-12 min-h-screen flex flex-col justify-center items-center text-center max-w-4xl">
-    <div class="inline-flex items-center px-3 py-1 rounded-full bg-indigo-50 text-indigo-600 text-sm font-semibold mb-6">
-        <span class="flex w-2 h-2 rounded-full bg-indigo-600 mr-2 animate-pulse"></span>
-        AI-Powered Resume Tailoring
-    </div>
-    <h1 class="text-5xl md:text-6xl font-bold tracking-tight text-slate-900 leading-tight mb-6">
-        Stop sending generic resumes.<br>
-        <span class="text-transparent bg-clip-text bg-gradient-to-r from-indigo-600 to-cyan-500">Start landing interviews.</span>
-    </h1>
-    <p class="text-lg md:text-xl text-slate-600 mb-10 max-w-2xl mx-auto leading-relaxed">
-        Upload your master resume and paste a job description. Our AI instantly rewrites your experience, highlights matching skills, and generates a pixel-perfect PDF engineered to beat the ATS.
-    </p>
-    <div class="flex flex-col sm:flex-row justify-center items-center space-y-4 sm:space-y-0 sm:space-x-4">
-        <a href="/app" class="w-full sm:w-auto inline-flex items-center justify-center px-8 py-3 text-base font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition-all shadow-lg hover:shadow-xl hover:-translate-y-0.5">
-            Try it for Free <i data-lucide="arrow-right" class="w-4 h-4 ml-2"></i>
-        </a>
-        <a href="#how-it-works" class="w-full sm:w-auto inline-flex items-center justify-center px-8 py-3 text-base font-medium rounded-lg bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 transition-colors">
-            How it works
-        </a>
-    </div>
-</header>
+    <header
+        class="container mx-auto px-6 py-12 min-h-screen flex flex-col justify-center items-center text-center max-w-4xl">
+        <div
+            class="inline-flex items-center px-3 py-1 rounded-full bg-indigo-50 text-indigo-600 text-sm font-semibold mb-6">
+            <span class="flex w-2 h-2 rounded-full bg-indigo-600 mr-2 animate-pulse"></span>
+            AI-Powered Resume Tailoring
+        </div>
+        <h1 class="text-5xl md:text-6xl font-bold tracking-tight text-slate-900 leading-tight mb-6">
+            Stop sending generic resumes.<br>
+            <span class="text-transparent bg-clip-text bg-gradient-to-r from-indigo-600 to-cyan-500">Start landing
+                interviews.</span>
+        </h1>
+        <p class="text-lg md:text-xl text-slate-600 mb-10 max-w-2xl mx-auto leading-relaxed">
+            Upload your master resume and paste a job description. Our AI instantly rewrites your experience, highlights
+            matching skills, and generates a pixel-perfect PDF engineered to beat the ATS.
+        </p>
+        <div class="flex flex-col sm:flex-row justify-center items-center space-y-4 sm:space-y-0 sm:space-x-4">
+            <a href="/app"
+                class="w-full sm:w-auto inline-flex items-center justify-center px-8 py-3 text-base font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition-all shadow-lg hover:shadow-xl hover:-translate-y-0.5">
+                Try it for Free <i data-lucide="arrow-right" class="w-4 h-4 ml-2"></i>
+            </a>
+            <a href="#how-it-works"
+                class="w-full sm:w-auto inline-flex items-center justify-center px-8 py-3 text-base font-medium rounded-lg bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 transition-colors">
+                How it works
+            </a>
+        </div>
+    </header>
 
     <!-- Enhanced Our Approach Section -->
-<section id="how-it-works" class="bg-white border-y border-slate-200 py-24">
-    <div class="container mx-auto px-6">
-        <div class="text-center max-w-3xl mx-auto mb-16">
-            <h2 class="text-3xl font-bold text-slate-900 tracking-tight">Our Precision-Tailoring Approach</h2>
-            <p class="text-slate-600 mt-4 text-lg">We don't just "rewrite" your resume; we perform a deep structural analysis to ensure your profile aligns with modern Applicant Tracking Systems (ATS).</p>
+    <section id="how-it-works" class="bg-white border-y border-slate-200 py-24">
+        <div class="container mx-auto px-6">
+            <div class="text-center max-w-3xl mx-auto mb-16">
+                <h2 class="text-3xl font-bold text-slate-900 tracking-tight">Our Precision-Tailoring Approach</h2>
+                <p class="text-slate-600 mt-4 text-lg">We don't just "rewrite" your resume; we perform a deep structural
+                    analysis to ensure your profile aligns with modern Applicant Tracking Systems (ATS).</p>
+            </div>
+
+            <div class="grid md:grid-cols-2 lg:grid-cols-4 gap-8 max-w-6xl mx-auto">
+                <!-- 1. Semantic Analysis -->
+                <div class="p-6 rounded-2xl bg-slate-50 border border-slate-100">
+                    <i data-lucide="brain" class="w-8 h-8 text-indigo-600 mb-4"></i>
+                    <h3 class="font-semibold text-slate-900 mb-2">Semantic JD Mapping</h3>
+                    <p class="text-slate-600 text-sm leading-relaxed">Our engine uses concept clustering to understand
+                        the context of job requirements, mapping your experience to even the most complex technical
+                        keywords.</p>
+                </div>
+
+                <!-- 2. Evidence-Based Optimization -->
+                <div class="p-6 rounded-2xl bg-slate-50 border border-slate-100">
+                    <i data-lucide="shield-check" class="w-8 h-8 text-cyan-600 mb-4"></i>
+                    <h3 class="font-semibold text-slate-900 mb-2">Hallucination Prevention</h3>
+                    <p class="text-slate-600 text-sm leading-relaxed">We enforce strict factual constraints. The AI is
+                        forbidden from fabricating skills or experience, ensuring your resume remains 100% truthful.</p>
+                </div>
+
+                <!-- 3. ATS Optimization -->
+                <div class="p-6 rounded-2xl bg-slate-50 border border-slate-100">
+                    <i data-lucide="zap" class="w-8 h-8 text-emerald-600 mb-4"></i>
+                    <h3 class="font-semibold text-slate-900 mb-2">ATS-Ready Structure</h3>
+                    <p class="text-slate-600 text-sm leading-relaxed">Generated PDFs are rendered through a
+                        print-optimized engine, ensuring standard formatting that every recruiter's software can parse
+                        easily.</p>
+                </div>
+
+                <!-- 4. Impact Quantification -->
+                <div class="p-6 rounded-2xl bg-slate-50 border border-slate-100">
+                    <i data-lucide="trending-up" class="w-8 h-8 text-orange-600 mb-4"></i>
+                    <h3 class="font-semibold text-slate-900 mb-2">Action & Impact</h3>
+                    <p class="text-slate-600 text-sm leading-relaxed">We automatically restructure your bullets to
+                        highlight measurable outcomes, front-loading the achievements that recruiters look for first.
+                    </p>
+                </div>
+            </div>
         </div>
+    </section>
 
-        <div class="grid md:grid-cols-2 lg:grid-cols-4 gap-8 max-w-6xl mx-auto">
-            <!-- 1. Semantic Analysis -->
-            <div class="p-6 rounded-2xl bg-slate-50 border border-slate-100">
-                <i data-lucide="brain" class="w-8 h-8 text-indigo-600 mb-4"></i>
-                <h3 class="font-semibold text-slate-900 mb-2">Semantic JD Mapping</h3>
-                <p class="text-slate-600 text-sm leading-relaxed">Our engine uses concept clustering to understand the context of job requirements, mapping your experience to even the most complex technical keywords.</p>
+    <!-- Privacy & Safety Section -->
+    <section class="container mx-auto px-6 py-24">
+        <div class="bg-slate-900 rounded-3xl p-8 md:p-16 text-white text-center">
+            <div class="w-16 h-16 bg-indigo-500 rounded-2xl flex items-center justify-center mx-auto mb-8">
+                <i data-lucide="shield-check" class="w-8 h-8 text-white"></i>
             </div>
-            
-            <!-- 2. Evidence-Based Optimization -->
-            <div class="p-6 rounded-2xl bg-slate-50 border border-slate-100">
-                <i data-lucide="shield-check" class="w-8 h-8 text-cyan-600 mb-4"></i>
-                <h3 class="font-semibold text-slate-900 mb-2">Hallucination Prevention</h3>
-                <p class="text-slate-600 text-sm leading-relaxed">We enforce strict factual constraints. The AI is forbidden from fabricating skills or experience, ensuring your resume remains 100% truthful.</p>
-            </div>
-
-            <!-- 3. ATS Optimization -->
-            <div class="p-6 rounded-2xl bg-slate-50 border border-slate-100">
-                <i data-lucide="zap" class="w-8 h-8 text-emerald-600 mb-4"></i>
-                <h3 class="font-semibold text-slate-900 mb-2">ATS-Ready Structure</h3>
-                <p class="text-slate-600 text-sm leading-relaxed">Generated PDFs are rendered through a print-optimized engine, ensuring standard formatting that every recruiter's software can parse easily.</p>
-            </div>
-
-            <!-- 4. Impact Quantification -->
-            <div class="p-6 rounded-2xl bg-slate-50 border border-slate-100">
-                <i data-lucide="trending-up" class="w-8 h-8 text-orange-600 mb-4"></i>
-                <h3 class="font-semibold text-slate-900 mb-2">Action & Impact</h3>
-                <p class="text-slate-600 text-sm leading-relaxed">We automatically restructure your bullets to highlight measurable outcomes, front-loading the achievements that recruiters look for first.</p>
+            <h2 class="text-3xl font-bold mb-6">Your Data is Yours Alone</h2>
+            <p class="text-slate-300 text-lg max-w-2xl mx-auto mb-10 leading-relaxed">
+                We believe privacy is a fundamental right. <strong>ResumeAI does not store your resume, personal
+                    details, or job descriptions on our servers.</strong> Every time you tailor your resume, it is
+                processed in memory and immediately discarded. Your data stays on your device, not in our database.
+            </p>
+            <div class="flex flex-wrap justify-center gap-4">
+                <span class="flex items-center text-sm font-medium text-slate-300 bg-slate-800 px-4 py-2 rounded-lg">
+                    <i data-lucide="check" class="w-4 h-4 mr-2 text-emerald-400"></i> No Database Storage
+                </span>
+                <span class="flex items-center text-sm font-medium text-slate-300 bg-slate-800 px-4 py-2 rounded-lg">
+                    <i data-lucide="check" class="w-4 h-4 mr-2 text-emerald-400"></i> Stateless Processing
+                </span>
+                <span class="flex items-center text-sm font-medium text-slate-300 bg-slate-800 px-4 py-2 rounded-lg">
+                    <i data-lucide="check" class="w-4 h-4 mr-2 text-emerald-400"></i> Data Stays On-Device
+                </span>
             </div>
         </div>
-    </div>
-</section>
+    </section>
 
     <section class="container mx-auto px-6 py-24 text-center">
         <h2 class="text-3xl font-bold text-slate-900 mb-6">Ready to stand out?</h2>
-        <a href="/app" class="inline-flex items-center justify-center px-8 py-3 text-base font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition-colors shadow-lg">
+        <a href="/app"
+            class="inline-flex items-center justify-center px-8 py-3 text-base font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition-colors shadow-lg">
             Start Building Now
         </a>
     </section>
@@ -103,8 +152,9 @@
         lucide.createIcons();
     </script>
     <footer class="mt-auto py-6 text-center text-xs text-slate-400">
-    ResumeAI Beta v1.0 | Built with precision for job seekers. 
-    <a href="mailto:your-baskargceo@gmail.com" class="hover:text-indigo-600 underline ml-2">Report an issue</a>
-</footer>
+        ResumeAI Beta v1.0 | Built with precision for job seekers.
+        <a href="mailto:your-baskargceo@gmail.com" class="hover:text-indigo-600 underline ml-2">Report an issue</a>
+    </footer>
 </body>
+
 </html>
