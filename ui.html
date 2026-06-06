@@ -1,31 +1,58 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ResumeAI - Resume Builder</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22><rect width=%2224%22 height=%2224%22 rx=%226%22 fill=%22%230f172a%22/><g fill=%22none%22 stroke=%22white%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22 transform=%22translate(4,4) scale(0.66)%22><path d=%22M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z%22/><polyline points=%2214 2 14 8 20 8%22/><line x1=%2216%22 y1=%2213%22 x2=%228%22 y2=%2213%22/><line x1=%2216%22 y1=%2217%22 x2=%228%22 y2=%2217%22/><line x1=%2210%22 y1=%229%22 x2=%228%22 y2=%229%22/></g></svg>">
+    <link rel="icon"
+        href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22><rect width=%2224%22 height=%2224%22 rx=%226%22 fill=%22%230f172a%22/><g fill=%22none%22 stroke=%22white%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22 transform=%22translate(4,4) scale(0.66)%22><path d=%22M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z%22/><polyline points=%2214 2 14 8 20 8%22/><line x1=%2216%22 y1=%2213%22 x2=%228%22 y2=%2213%22/><line x1=%2216%22 y1=%2217%22 x2=%228%22 y2=%2217%22/><line x1=%2210%22 y1=%229%22 x2=%228%22 y2=%229%22/></g></svg>">
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/lucide@latest"></script>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-        body { font-family: 'Inter', sans-serif; }
-        
-        @keyframes fadeInSlideUp {
-            from { opacity: 0; transform: translateY(1rem); }
-            to { opacity: 1; transform: translateY(0); }
+
+        body {
+            font-family: 'Inter', sans-serif;
         }
+
+        @keyframes fadeInSlideUp {
+            from {
+                opacity: 0;
+                transform: translateY(1rem);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
         .animate-fade-in-up {
             animation: fadeInSlideUp 0.5s ease-out forwards;
         }
 
-        ::-webkit-scrollbar { width: 8px; }
-        ::-webkit-scrollbar-track { background: transparent; }
-        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
-        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 4px;
+        }
+
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
     </style>
 </head>
-<body class="bg-slate-50/50 text-slate-900 selection:bg-indigo-100 selection:text-indigo-900 antialiased h-screen flex overflow-hidden">
+
+<body
+    class="bg-slate-50/50 text-slate-900 selection:bg-indigo-100 selection:text-indigo-900 antialiased h-screen flex overflow-hidden">
 
     <aside class="w-64 bg-white border-r border-slate-200 flex-col hidden md:flex">
         <div class="p-6">
@@ -37,13 +64,16 @@
             </h1>
         </div>
         <nav class="flex-1 px-4 space-y-1">
-            <a href="#" id="nav-wizard" class="nav-btn flex items-center px-3 py-2 text-sm font-medium rounded-lg bg-slate-100 text-slate-900">
+            <a href="#" id="nav-wizard"
+                class="nav-btn flex items-center px-3 py-2 text-sm font-medium rounded-lg bg-slate-100 text-slate-900">
                 <i data-lucide="layout" class="w-4 h-4 mr-3 text-slate-500"></i> Tailored Resume
             </a>
-            <a href="#" id="nav-applications" class="nav-btn flex items-center px-3 py-2 text-sm font-medium rounded-lg text-slate-600 hover:bg-slate-50 hover:text-slate-900">
+            <a href="#" id="nav-applications"
+                class="nav-btn flex items-center px-3 py-2 text-sm font-medium rounded-lg text-slate-600 hover:bg-slate-50 hover:text-slate-900">
                 <i data-lucide="briefcase" class="w-4 h-4 mr-3 text-slate-400"></i> My Applications
             </a>
-            <a href="#" id="nav-master" class="nav-btn flex items-center px-3 py-2 text-sm font-medium rounded-lg text-slate-600 hover:bg-slate-50 hover:text-slate-900">
+            <a href="#" id="nav-master"
+                class="nav-btn flex items-center px-3 py-2 text-sm font-medium rounded-lg text-slate-600 hover:bg-slate-50 hover:text-slate-900">
                 <i data-lucide="file-text" class="w-4 h-4 mr-3 text-slate-400"></i> Master Resumes
             </a>
         </nav>
@@ -58,7 +88,8 @@
         <div id="loading-overlay" class="absolute inset-0 bg-slate-50 z-50 hidden flex-col items-center justify-center">
             <div class="relative w-24 h-24 mb-8">
                 <div class="absolute inset-0 border-4 border-slate-200 rounded-full"></div>
-                <div class="absolute inset-0 border-4 border-slate-900 rounded-full border-t-transparent animate-spin"></div>
+                <div class="absolute inset-0 border-4 border-slate-900 rounded-full border-t-transparent animate-spin">
+                </div>
                 <i data-lucide="sparkles" class="absolute inset-0 m-auto w-8 h-8 text-slate-900 animate-pulse"></i>
             </div>
             <h2 class="text-2xl font-bold text-slate-900 mb-2" id="loading-title">Processing...</h2>
@@ -66,7 +97,7 @@
         </div>
 
         <div class="flex-1 overflow-y-auto p-6 lg:p-12">
-            
+
             <div id="view-wizard-container" class="page-view block">
                 <div id="progress-container" class="w-full max-w-3xl mx-auto mb-8 px-4">
                     <div class="flex justify-between mb-2">
@@ -76,7 +107,8 @@
                         <span class="step-label text-xs font-medium text-slate-400" data-step="4">Review</span>
                     </div>
                     <div class="h-2 bg-slate-100 rounded-full overflow-hidden">
-                        <div id="progress-bar" class="h-full bg-slate-900 transition-all duration-500 ease-out" style="width: 0%;"></div>
+                        <div id="progress-bar" class="h-full bg-slate-900 transition-all duration-500 ease-out"
+                            style="width: 0%;"></div>
                     </div>
                 </div>
 
@@ -84,33 +116,40 @@
                     <div id="step-1" class="step-view max-w-2xl mx-auto animate-fade-in-up">
                         <div class="text-center mb-8">
                             <h2 class="text-3xl font-bold text-slate-900 tracking-tight">Upload your Master Resume</h2>
-                            <p class="text-slate-500 mt-2">We'll use this as the foundation to tailor for specific jobs.</p>
+                            <p class="text-slate-500 mt-2">We'll use this as the foundation to tailor for specific jobs.
+                            </p>
                         </div>
-                        <div id="dropzone" class="relative group border-2 border-dashed rounded-2xl p-12 text-center transition-all duration-200 border-slate-300 hover:border-slate-400 bg-slate-50">
+                        <div id="dropzone"
+                            class="relative group border-2 border-dashed rounded-2xl p-12 text-center transition-all duration-200 border-slate-300 hover:border-slate-400 bg-slate-50">
                             <div id="upload-prompt" class="flex flex-col items-center space-y-4">
-                                <div class="w-16 h-16 bg-indigo-100 text-indigo-600 rounded-full flex items-center justify-center mb-2">
+                                <div
+                                    class="w-16 h-16 bg-indigo-100 text-indigo-600 rounded-full flex items-center justify-center mb-2">
                                     <i data-lucide="upload-cloud" class="w-8 h-8"></i>
                                 </div>
                                 <p class="text-base font-medium text-slate-900">Click to upload or drag and drop</p>
                                 <p class="text-sm text-slate-500 mt-1">PDF only (max. 5MB)</p>
-                                <label class="mt-4 inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer shadow-sm">
+                                <label
+                                    class="mt-4 inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer shadow-sm">
                                     <span>Browse Files</span>
                                     <input type="file" id="file-input" class="sr-only" accept=".pdf" />
                                 </label>
                             </div>
                             <div id="file-display" class="hidden flex-col items-center space-y-4">
-                                <div class="w-16 h-16 bg-green-100 text-green-600 rounded-full flex items-center justify-center">
+                                <div
+                                    class="w-16 h-16 bg-green-100 text-green-600 rounded-full flex items-center justify-center">
                                     <i data-lucide="check-circle" class="w-8 h-8"></i>
                                 </div>
                                 <div>
                                     <p id="file-name" class="text-sm font-medium text-slate-900"></p>
                                     <p id="file-size" class="text-xs text-slate-500"></p>
                                 </div>
-                                <button id="btn-remove-file" class="mt-4 px-4 py-2 text-sm font-medium rounded-lg bg-white text-slate-700 border border-slate-300 hover:bg-slate-50">Remove</button>
+                                <button id="btn-remove-file"
+                                    class="mt-4 px-4 py-2 text-sm font-medium rounded-lg bg-white text-slate-700 border border-slate-300 hover:bg-slate-50">Remove</button>
                             </div>
                         </div>
                         <div class="mt-8 flex justify-end">
-                            <button id="btn-next-1" disabled class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg bg-slate-900 text-white opacity-50 cursor-not-allowed">
+                            <button id="btn-next-1" disabled
+                                class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg bg-slate-900 text-white opacity-50 cursor-not-allowed">
                                 Continue <i data-lucide="chevron-right" class="w-4 h-4 ml-2"></i>
                             </button>
                         </div>
@@ -121,34 +160,47 @@
                             <h2 class="text-3xl font-bold text-slate-900 tracking-tight">Paste the Job Description</h2>
                         </div>
                         <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-1">
-                            <textarea id="jd-input" placeholder="Paste the job description here..." class="w-full h-80 p-4 border-0 rounded-lg outline-none resize-none text-slate-700"></textarea>
+                            <textarea id="jd-input" placeholder="Paste the job description here..."
+                                class="w-full h-80 p-4 border-0 rounded-lg outline-none resize-none text-slate-700"></textarea>
                             <div class="bg-slate-50 border-t border-slate-100 p-3 flex justify-between rounded-b-lg">
                                 <span class="text-xs text-slate-500">Include requirements and responsibilities.</span>
                                 <span id="char-count" class="text-xs text-slate-400">0 chars</span>
                             </div>
                         </div>
                         <div class="mt-8 flex justify-between">
-                            <button class="btn-back px-4 py-2 text-sm font-medium rounded-lg text-slate-600 hover:bg-slate-100">Back</button>
-                            <button id="btn-next-2" disabled class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg bg-slate-900 text-white opacity-50 cursor-not-allowed">
+                            <button
+                                class="btn-back px-4 py-2 text-sm font-medium rounded-lg text-slate-600 hover:bg-slate-100">Back</button>
+                            <button id="btn-next-2" disabled
+                                class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg bg-slate-900 text-white opacity-50 cursor-not-allowed">
                                 Analyze & Match <i data-lucide="sparkles" class="w-4 h-4 ml-2"></i>
                             </button>
                         </div>
                     </div>
 
+                    <!-- Locate Step 3 in ui.html and replace the grid section with this -->
                     <div id="step-3" class="step-view hidden max-w-4xl mx-auto animate-fade-in-up">
-                        <div class="text-center mb-8">
-                            <h2 class="text-3xl font-bold text-slate-900 tracking-tight">Choose a Template</h2>
+                        <div class="text-center mb-6">
+                            <h2 class="text-2xl font-bold text-slate-900">Choose a Template</h2>
                         </div>
-                        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6" id="template-grid"></div>
-                        <div class="mt-12 flex justify-between max-w-2xl mx-auto">
-                            <button class="btn-back px-4 py-2 text-sm font-medium rounded-lg text-slate-600 hover:bg-slate-100">Back</button>
-                            <button id="btn-next-3" class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800">
-                                Generate Tailored Resume <i data-lucide="chevron-right" class="w-4 h-4 ml-2"></i>
+
+                        <!-- Added 'h-[50vh] overflow-y-auto' to make it scrollable on mobile -->
+                        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 h-[60vh] overflow-y-auto p-2"
+                            id="template-grid">
+                            <!-- Templates rendered here -->
+                        </div>
+
+                        <div class="mt-6 flex justify-between">
+                            <button
+                                class="btn-back px-4 py-2 text-sm font-medium rounded-lg text-slate-600">Back</button>
+                            <button id="btn-next-3"
+                                class="px-6 py-2 text-sm font-medium rounded-lg bg-slate-900 text-white">
+                                Generate Resume
                             </button>
                         </div>
                     </div>
 
-                    <div id="step-4" class="step-view hidden max-w-6xl mx-auto animate-fade-in-up h-[calc(100vh-160px)] flex flex-col">
+                    <div id="step-4"
+                        class="step-view hidden max-w-6xl mx-auto animate-fade-in-up h-[calc(100vh-160px)] flex flex-col">
                         <div class="flex justify-between items-end mb-6 shrink-0">
                             <div>
                                 <h2 class="text-3xl font-bold text-slate-900 tracking-tight flex items-center">
@@ -156,17 +208,23 @@
                                 </h2>
                             </div>
                             <div class="flex space-x-3">
-                                <button class="btn-start-over px-4 py-2 text-sm font-medium rounded-lg bg-white border border-slate-300 hover:bg-slate-50">Start Over</button>
-                                <button id="btn-download" class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800">
+                                <button
+                                    class="btn-start-over px-4 py-2 text-sm font-medium rounded-lg bg-white border border-slate-300 hover:bg-slate-50">Start
+                                    Over</button>
+                                <button id="btn-download"
+                                    class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800">
                                     Export PDF <i data-lucide="download" class="w-4 h-4 ml-2"></i>
                                 </button>
                             </div>
                         </div>
 
                         <div class="flex-1 flex gap-6 overflow-hidden">
-                            <div class="w-full lg:w-2/3 flex flex-col bg-white rounded-xl border border-slate-200 shadow-sm overflow-y-auto">
-                                <div class="sticky top-0 bg-white border-b border-slate-100 p-4 flex justify-between items-center z-10">
-                                    <h3 class="font-semibold text-slate-800 flex items-center"><i data-lucide="file-text" class="w-4 h-4 mr-2"></i> Tailored Content</h3>
+                            <div
+                                class="w-full lg:w-2/3 flex flex-col bg-white rounded-xl border border-slate-200 shadow-sm overflow-y-auto">
+                                <div
+                                    class="sticky top-0 bg-white border-b border-slate-100 p-4 flex justify-between items-center z-10">
+                                    <h3 class="font-semibold text-slate-800 flex items-center"><i
+                                            data-lucide="file-text" class="w-4 h-4 mr-2"></i> Tailored Content</h3>
                                     <div class="flex items-center space-x-2">
                                         <span class="text-xs font-medium text-slate-500">Match Score</span>
                                         <div class="bg-green-50 text-green-700 px-2 py-1 rounded-md font-bold text-sm">
@@ -179,7 +237,8 @@
                                         <div class="flex justify-between items-center mb-3">
                                             <h4 class="text-sm font-semibold uppercase">Professional Summary</h4>
                                         </div>
-                                        <p id="summary-display" class="text-sm text-slate-700 bg-slate-50 p-4 rounded-lg border"></p>
+                                        <p id="summary-display"
+                                            class="text-sm text-slate-700 bg-slate-50 p-4 rounded-lg border"></p>
                                     </section>
                                     <section>
                                         <h4 class="text-sm font-semibold uppercase mb-4">Experience Highlights</h4>
@@ -227,7 +286,8 @@
                     <p class="text-slate-500">Your most recently uploaded master resume is stored here in memory.</p>
                     <div class="mt-4 inline-block bg-white border border-slate-200 rounded-lg p-4 shadow-sm">
                         <h4 id="master-name-display" class="font-bold text-slate-900">No Master Resume Loaded</h4>
-                        <p id="master-skills-display" class="text-xs text-slate-500 mt-1">Upload a resume in the Wizard to see data here.</p>
+                        <p id="master-skills-display" class="text-xs text-slate-500 mt-1">Upload a resume in the Wizard
+                            to see data here.</p>
                     </div>
                 </div>
             </div>
@@ -237,4 +297,5 @@
 
     <script src="/static/main.js"></script>
 </body>
+
 </html>
