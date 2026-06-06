@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
 
+from fastapi.responses import HTMLResponse
 load_dotenv()
 
 # Playwright requires a Windows event loop policy with subprocess support.
@@ -50,7 +51,20 @@ app.add_middleware(
 # Mount routers
 app.include_router(resume.router)
 app.include_router(templates.router)
+app.mount("/static", StaticFiles(directory="/home/ubuntu/ResumeAI/backend/static"), name="static")
 
+
+@app.get("/")
+async def serve_landing_page():
+    """Serves the marketing landing page."""
+    with open("/home/ubuntu/ResumeAI/index.html", "r", encoding="utf-8") as f:
+        return HTMLResponse(content=f.read())
+
+@app.get("/app")
+async def serve_app_interface():
+    """Serves the actual Resume Builder application."""
+    with open("/home/ubuntu/ResumeAI/ui.html", "r", encoding="utf-8") as f:
+        return HTMLResponse(content=f.read())
 
 @app.get("/api/health")
 async def health_check():

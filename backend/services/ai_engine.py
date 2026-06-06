@@ -8,7 +8,7 @@ import json
 import os
 import hashlib
 from collections import OrderedDict
-from openai import AzureOpenAI
+from openai import AsyncAzureOpenAI
 from dotenv import load_dotenv
 from models.schemas import ResumeData, JDAnalysis, OptimizedResult
 
@@ -20,17 +20,36 @@ _resume_cache: OrderedDict[str, dict] = OrderedDict()
 _jd_cache: OrderedDict[str, dict] = OrderedDict()
 CACHE_MAXSIZE = int(os.getenv("AI_CACHE_MAXSIZE", "100"))
 
-def _get_client() -> AzureOpenAI:
+def _get_client() -> AsyncAzureOpenAI:
     global _client
     if _client is None:
-        _client = AzureOpenAI(
+        _client = AsyncAzureOpenAI( # Use the Async client
             api_version=os.getenv("AZURE_OPENAI_API_VERSION", "2024-12-01-preview"),
             azure_endpoint=os.getenv("AZURE_OPENAI_ENDPOINT"),
             api_key=os.getenv("AZURE_OPENAI_API_KEY"),
         )
     return _client
 
-DEPLOYMENT = os.getenv("AZURE_OPENAI_DEPLOYMENT", "gpt-5.3-chat")
+# Make this an async function
+async def _call_llm(system_prompt: str, user_prompt: str, temperature: float | None = None) -> str:
+    client = _get_client()
+    request_args = {
+        "model": DEPLOYMENT,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "max_completion_tokens": 4096,
+        "response_format": {"type": "json_object"},
+    }
+    if temperature is not None:
+        request_args["temperature"] = temperature
+
+    # Await the API call so the event loop can handle other users!
+    response = await client.chat.completions.create(**request_args) 
+    return response.choices[0].message.content
+
+DEPLOYMENT = os.getenv("AZURE_OPENAI_DEPLOYMENT", "gpt-5.3-chat-latest")
 
 
 def _hash_text(text: str) -> str:
@@ -52,7 +71,7 @@ def _cache_set(cache: OrderedDict[str, dict], key: str, value: dict) -> None:
         cache.popitem(last=False)
 
 
-def _call_llm(system_prompt: str, user_prompt: str, temperature: float | None = None) -> str:
+async def _call_llm(system_prompt: str, user_prompt: str, temperature: float | None = None) -> str:
     """Make a single LLM call and return the response text."""
     client = _get_client()
     request_args = {
@@ -61,14 +80,14 @@ def _call_llm(system_prompt: str, user_prompt: str, temperature: float | None = 
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        "max_completion_tokens": 8192,
+        "max_completion_tokens": 4096,
         "response_format": {"type": "json_object"},
     }
     # Some Azure GPT-5 deployments only accept the model default temperature.
     if temperature is not None:
         request_args["temperature"] = temperature
 
-    response = client.chat.completions.create(**request_args)
+    response = await client.chat.completions.create(**request_args)
     return response.choices[0].message.content
 
 
@@ -187,6 +206,9 @@ def _normalize_jd_analysis_payload(data: dict) -> dict:
         "keywords": _list_of_strings(data.get("keywords")),
         "tone": tone,
         "seniority": seniority,
+        "expanded_keywords": _list_of_strings(data.get("expanded_keywords")),
+        "aliases": {k: _list_of_strings(v) for k, v in (data.get("aliases") or {}).items()},
+        "concept_clusters": {k: _list_of_strings(v) for k, v in (data.get("concept_clusters") or {}).items()},
     }
 
 
@@ -206,6 +228,7 @@ def _normalize_optimized_result_payload(data: dict) -> dict:
         "matched_keywords": _list_of_strings(data.get("matched_keywords")),
         "missing_keywords": _list_of_strings(data.get("missing_keywords")),
         "suggestions": _list_of_strings(data.get("suggestions")),
+        "diff_explanation": _string_or_default(data.get("diff_explanation"), ""),
     }
 
 
@@ -276,7 +299,7 @@ Make sure the resumme should 2 pages
 
     user_prompt = f"Parse this resume:\n\n{raw_text}"
     
-    result_json = _call_llm(system_prompt, user_prompt)
+    result_json = await _call_llm(system_prompt, user_prompt)
     data = _normalize_resume_payload(_load_llm_json(result_json))
     _cache_set(_resume_cache, cache_key, data)
     return ResumeData(**data)
@@ -302,18 +325,31 @@ Return a JSON object with EXACTLY these fields:
     "key_responsibilities": ["Responsibility 1"],
     "keywords": ["keyword1", "keyword2"],
     "tone": "formal | startup | technical | creative",
-    "seniority": "entry | mid | senior | lead | executive"
+    "seniority": "entry | mid | senior | lead | executive",
+    "expanded_keywords": ["synonym1", "synonym2"],
+    "aliases": {
+        "ml": ["machine learning"],
+        "nlp": ["natural language processing"]
+    },
+    "concept_clusters": {
+        "nlp": ["llm", "rag", "transformers", "langchain"],
+        "backend": ["fastapi", "flask", "django", "rest api"],
+        "databases": ["mysql", "postgresql", "sql"]
+    }
 }
 
 Rules:
 - "keywords" should include ALL important terms an ATS would look for.
 - Include both exact terms and common variations (e.g., "ML" and "Machine Learning").
 - Be thorough with keywords — aim for 15-30 keywords.
+- "expanded_keywords": expand JD keywords with synonyms and related terms but DO NOT invent unrelated skills.
+- "aliases": provide a mapping of abbreviations or terms to their aliases.
+- "concept_clusters": group related JD keywords into domain clusters. Each cluster name maps to a list of related terms. Only create clusters for terms actually in this JD.
 - Output ONLY valid JSON."""
 
     user_prompt = f"Analyze this job description:\n\n{jd_text}"
     
-    result_json = _call_llm(system_prompt, user_prompt)
+    result_json = await _call_llm(system_prompt, user_prompt)
     data = _normalize_jd_analysis_payload(_load_llm_json(result_json))
     _cache_set(_jd_cache, cache_key, data)
     return JDAnalysis(**data)
@@ -347,7 +383,8 @@ Return JSON:
     "match_score": 85,
     "matched_keywords": ["keyword1", "keyword2"],
     "missing_keywords": ["keyword3"],
-    "suggestions": ["Consider adding X certification"]
+    "suggestions": ["Consider adding X certification"],
+    "diff_explanation": "Explain in 2-3 lines what improvements were made and why."
 }
 
 Output ONLY valid JSON."""
@@ -366,7 +403,7 @@ Raw Job Description:
 
 Optimize this resume for the job."""
 
-    result_json = _call_llm(system_prompt, user_prompt)
+    result_json = await _call_llm(system_prompt, user_prompt)
     data = _normalize_optimized_result_payload(_load_llm_json(result_json))
     
     return OptimizedResult(**data)

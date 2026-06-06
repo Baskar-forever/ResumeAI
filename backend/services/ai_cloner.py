@@ -6,17 +6,17 @@ Uses GPT Vision via Azure OpenAI to analyze a resume image and generate HTML/CSS
 import base64
 import asyncio
 import os
-from openai import AzureOpenAI
+from openai import AsyncAzureOpenAI
 from dotenv import load_dotenv
 
 load_dotenv()
 
 _client = None
 
-def _get_client() -> AzureOpenAI:
+async def _get_client() -> AsyncAzureOpenAI:
     global _client
     if _client is None:
-        _client = AzureOpenAI(
+        _client = AsyncAzureOpenAI( # Use Async client
             api_version=os.getenv("AZURE_OPENAI_API_VERSION", "2024-12-01-preview"),
             azure_endpoint=os.getenv("AZURE_OPENAI_ENDPOINT"),
             api_key=os.getenv("AZURE_OPENAI_API_KEY"),
@@ -51,7 +51,7 @@ RULES:
 5. Output ONLY the complete HTML starting with <!DOCTYPE html>. No markdown, no explanations."""
 
     client = _get_client()
-    response = client.chat.completions.create(
+    response = await client.chat.completions.create(
         model=DEPLOYMENT,
         messages=[
             {"role": "system", "content": system_prompt},

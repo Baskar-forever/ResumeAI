@@ -38,18 +38,21 @@ def _build_generation_response(
     pdf_bytes: bytes | None = None,
 ) -> dict:
     evaluation = evaluator.compute_resume_evaluation(
+        original_resume,
         optimized.resume,
         jd_analysis,
-        job_description,
         llm_score=optimized.match_score,
+    )
+    jd_keywords = evaluator._dedupe_terms(
+        jd_analysis.required_skills + jd_analysis.keywords + jd_analysis.expanded_keywords
     )
     changes = evaluator.build_diff_summary(
         original_resume,
         optimized.resume,
-        jd_analysis.required_skills + jd_analysis.keywords,
+        jd_keywords=jd_keywords,
+        explanation=optimized.diff_explanation,
     )
     suggestions = _merge_unique_strings(
-        evaluator.build_evaluation_suggestions(evaluation),
         optimized.suggestions,
     )
 
@@ -57,8 +60,6 @@ def _build_generation_response(
         "match_score": evaluation["real_score"],
         "llm_score": evaluation["llm_score"],
         "real_score": evaluation["real_score"],
-        "matched_keywords": evaluation["matched_keywords"],
-        "missing_keywords": evaluation["missing_keywords"],
         "suggestions": suggestions,
         "evaluation": evaluation,
         "changes": changes,

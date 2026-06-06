@@ -69,6 +69,9 @@ class JDAnalysis(BaseModel):
     keywords: list[str] = Field(default_factory=list, description="Important keywords for ATS matching")
     tone: str = Field("professional", description="Tone of the JD: formal, startup, technical, etc.")
     seniority: str = Field("mid", description="Seniority level: entry, mid, senior, lead, executive")
+    expanded_keywords: list[str] = Field(default_factory=list, description="Expanded synonyms and related terms")
+    aliases: dict[str, list[str]] = Field(default_factory=dict, description="Mapping of terms to aliases")
+    concept_clusters: dict[str, list[str]] = Field(default_factory=dict, description="LLM-grouped concept clusters")
 
 
 class OptimizedResult(BaseModel):
@@ -78,44 +81,69 @@ class OptimizedResult(BaseModel):
     matched_keywords: list[str] = Field(default_factory=list, description="Keywords found in resume")
     missing_keywords: list[str] = Field(default_factory=list, description="Keywords missing from resume")
     suggestions: list[str] = Field(default_factory=list, description="Additional improvement suggestions")
+    diff_explanation: str = Field("", description="Explanation of improvements made")
 
+
+class KeywordMatchItem(BaseModel):
+    keyword: str
+    type: str = Field(..., description="exact | alias | concept | semantic")
+    source: str = Field(..., description="experience | project | skills | summary")
+
+class WeakMatchItem(BaseModel):
+    keyword: str
+    reason: str
+
+class KeywordAnalysisResult(BaseModel):
+    score: int = Field(0, ge=0, le=100)
+    fit_level: str = Field("Needs Improvement", description="Strong Match | Good Match | Moderate Match | Needs Improvement")
+    matched_count: int = Field(0)
+    total_count: int = Field(0)
+    confidence: str = Field("Low", description="High | Medium | Low")
+    matched_keywords: list[KeywordMatchItem] = Field(default_factory=list)
+    missing_keywords: list[str] = Field(default_factory=list)
+    weak_matches: list[WeakMatchItem] = Field(default_factory=list)
+
+class HallucinationDetection(BaseModel):
+    hallucination_detected: bool = False
+    added_skills: list[str] = Field(default_factory=list)
+    risk_level: str = Field("low", description="low | medium | high")
+
+class DiffSummaryChanges(BaseModel):
+    before: str = ""
+    after: str = ""
+    change_type: str = ""
+    reason: str = ""
+    impact: str = ""
+
+class SkillsChanges(BaseModel):
+    added: list[str] = Field(default_factory=list)
+    reordered: bool = False
+
+class BulletChange(BaseModel):
+    before: str = ""
+    after: str = ""
+    type: str = ""
+    reason: str = ""
+    impact: str = ""
+
+class ExperienceChange(BaseModel):
+    role: str
+    changes: list[BulletChange] = Field(default_factory=list)
+
+class ChangeSummary(BaseModel):
+    """Readable summary of what changed between resume versions."""
+    summary_changes: Optional[DiffSummaryChanges] = None
+    skills_changes: SkillsChanges = Field(default_factory=SkillsChanges)
+    experience_changes: list[ExperienceChange] = Field(default_factory=list)
+    project_changes: list[ExperienceChange] = Field(default_factory=list)
+    explanation: str = Field("")
 
 class EvaluationBreakdown(BaseModel):
     """Explainable scoring details returned to the frontend."""
     llm_score: int = Field(..., ge=0, le=100)
     real_score: int = Field(..., ge=0, le=100)
-    keyword_score: int = Field(..., ge=0, le=100)
-    semantic_score: int = Field(..., ge=0, le=100)
-    summary_semantic_score: int = Field(..., ge=0, le=100)
-    experience_semantic_score: int = Field(..., ge=0, le=100)
-    semantic_method: str = Field(..., description="azure_openai_embeddings or token_overlap_fallback")
-    matched_keywords: list[str] = Field(default_factory=list)
-    missing_keywords: list[str] = Field(default_factory=list)
-
-
-class TextChange(BaseModel):
-    """Human-readable text diff item."""
-    change_type: str = Field(..., description="added or modified")
-    section: str
-    context: str
-    before: str = ""
-    after: str = ""
-
-
-class SkillReorderChange(BaseModel):
-    """A core skill that moved earlier in the optimized resume."""
-    skill: str
-    from_position: int = Field(..., ge=1)
-    to_position: int = Field(..., ge=1)
-
-
-class ChangeSummary(BaseModel):
-    """Readable summary of what changed between resume versions."""
-    updated_summary: Optional[TextChange] = None
-    updated_bullets: list[TextChange] = Field(default_factory=list)
-    added_keywords: list[str] = Field(default_factory=list)
-    reordered_skills: list[SkillReorderChange] = Field(default_factory=list)
-    diff_stats: dict[str, int] = Field(default_factory=dict)
+    keyword_analysis: KeywordAnalysisResult
+    hallucination: HallucinationDetection
 
 
 class GenerateRequest(BaseModel):
@@ -132,8 +160,6 @@ class PreviewResponse(BaseModel):
     match_score: int = Field(..., ge=0, le=100, description="Alias of the real explainable score")
     llm_score: int = Field(..., ge=0, le=100)
     real_score: int = Field(..., ge=0, le=100)
-    matched_keywords: list[str] = Field(default_factory=list)
-    missing_keywords: list[str] = Field(default_factory=list)
     suggestions: list[str] = Field(default_factory=list)
     evaluation: EvaluationBreakdown
     changes: ChangeSummary

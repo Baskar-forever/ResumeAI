@@ -3,11 +3,13 @@ PDF Text Extraction Service.
 Extracts text content from uploaded PDF files using pdfplumber.
 """
 
-import pdfplumber
 import io
+import asyncio
+
+import pdfplumber
 
 
-async def extract_text_from_pdf(pdf_bytes: bytes) -> str:
+def _extract_text_from_pdf_sync(pdf_bytes: bytes) -> str:
     """
     Extract all text from a PDF file.
     
@@ -34,3 +36,10 @@ async def extract_text_from_pdf(pdf_bytes: bytes) -> str:
         )
     
     return full_text
+
+
+async def extract_text_from_pdf(pdf_bytes: bytes) -> str:
+    """
+    Extract text without blocking the event loop.
+    """
+    return await asyncio.to_thread(_extract_text_from_pdf_sync, pdf_bytes)

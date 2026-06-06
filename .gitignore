@@ -1,68 +1,30 @@
-# Node.js / Frontend
-node_modules/
-dist/
-build/
-npm-debug.log
-yarn-error.log
-.eslintcache
-
-# Python / Backend
+# --- Python Environment ---
 __pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-build/
-develop-eggs/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
-
-# Virtual environments
-venv/
+*.pyc
+*.pyo
+*.pyd
 .venv/
-ENV/
+venv/
 env/
-env.bak/
-venv.bak/
+venv3/
 
-# Environment variables
+# --- Playwright & Browsers ---
+# This is crucial so you don't commit the heavy browser binaries
+.playwright/
+ms-playwright/
+
+# --- Environment Secrets ---
 .env
 .env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*.local
 
-# IDEs and OS files
+# --- IDE & System ---
 .vscode/
 .idea/
-*.swp
-*.swo
 .DS_Store
-Thumbs.db
+.runtime/
 
-# Logs and databases
-logs/
+# --- Logs & Temp ---
 *.log
-*.sqlite3
-
-# Playwright / Testing
-playwright-report/
-test-results/
-coverage/
-
-# Antigravity/Gemini App Data
-.gemini/
-scratch/
-.codex
-.playwright
-.runtime
+*.tmp
+temp/

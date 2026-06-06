@@ -1,125 +1,59 @@
-# ResumeAI
+# ResumeAI: AI-Powered Resume Tailoring
 
-ResumeAI is an AI resume tailoring app with an explainable evaluation layer. It does not just ask an LLM to invent a score. It now returns:
+ResumeAI is a high-performance, stateless SaaS platform that helps job seekers land more interviews by instantly tailoring their master resumes to specific job descriptions. 
 
-- a deterministic `real_score`
-- the LLM's own `llm_score` for comparison
-- matched and missing JD keywords
-- a human-readable diff showing what changed in the optimized resume
+Built for speed and ATS (Applicant Tracking System) compatibility, ResumeAI uses advanced semantic analysis to highlight relevant skills and experience without fabricating information.
 
-## What Makes It Useful
+## Key Features
 
-- **Explainable scoring:** `real_score = 0.6 * keyword_score + 0.4 * semantic_score`
-- **Deterministic keyword match:** JD skills/keywords are matched against resume evidence, not guessed by the model
-- **Semantic alignment:** JD text is compared against the resume summary and experience using embeddings when configured
-- **Diff view:** the API returns updated bullets, added JD keywords, and reordered skills
-- **Caching:** repeated resume parsing and JD analysis are cached in memory by text hash
-- **PDF output:** Playwright renders the final resume to a consistent downloadable PDF
+*   **Precision-Tailoring Engine**: Uses semantic mapping to align your experience with job-specific keywords.
+*   **ATS-Optimized Formatting**: Generates pixel-perfect PDFs designed for maximum readability by automated recruiting software.
+*   **Impact Quantification**: Automatically restructures experience bullets to prioritize measurable outcomes and action verbs.
+*   **Privacy-First Architecture**: Stateless processing means your data is never stored on a server; it is processed in memory and discarded.
+*   **Hallucination Prevention**: Strict constraints ensure the AI never fabricates skills or history.
 
-## Scoring Model
+## Technology Stack
 
-ResumeAI now returns two scores:
+*   **Backend**: FastAPI (Python) for asynchronous, high-concurrency request handling.
+*   **AI Engine**: Azure OpenAI (GPT-5.3-chat) for semantic extraction and optimization.
+*   **PDF Engine**: Headless Chromium (Playwright) for precise, print-optimized document rendering.
+*   **Frontend**: Tailwind CSS for a modern, responsive user interface.
 
-- `llm_score`: the model's self-reported score from the optimization step
-- `real_score`: the backend's explainable score used by the UI
+## Quick Start
 
-`real_score` is computed as:
-
-```text
-real_score = 0.6 * keyword_score + 0.4 * semantic_score
-```
-
-Keyword score is based on exact JD term coverage.
-
-Semantic score compares:
-
-- job description vs resume summary
-- job description vs resume experience/projects
-
-When `AZURE_OPENAI_EMBEDDING_DEPLOYMENT` is configured, semantic scoring uses Azure OpenAI embeddings plus cosine similarity. If that deployment is not configured, the backend falls back to deterministic token overlap so the pipeline still works.
-
-## API Response Shape
-
-`/api/resume/generate` now returns:
-
-```json
-{
-  "match_score": 78,
-  "llm_score": 85,
-  "real_score": 78,
-  "matched_keywords": ["Python", "FastAPI", "AWS"],
-  "missing_keywords": ["Kubernetes"],
-  "evaluation": {
-    "keyword_score": 72,
-    "semantic_score": 86,
-    "summary_semantic_score": 82,
-    "experience_semantic_score": 88,
-    "semantic_method": "azure_openai_embeddings"
-  },
-  "changes": {
-    "updated_bullets": [],
-    "added_keywords": ["FastAPI", "AWS"],
-    "reordered_skills": []
-  },
-  "optimized_resume": {},
-  "pdf_base64": "..."
-}
-```
-
-## Stack
-
-### Backend
-- Python 3.10+
-- FastAPI
-- Azure OpenAI
-- DeepDiff
-- Playwright
-- Jinja2
-
-### Frontend
-- React
-- TypeScript
-- Vite
-
-## Setup
-
-### Prerequisites
-- Node.js 18+
-- Python 3.10+
-- Azure OpenAI access
-
-### Backend
-
+1.  **Clone the repository**:
 ```bash
-cd backend
-python -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-playwright install chromium
-uvicorn main:app --reload
-```
+    git clone [https://github.com/yourusername/ResumeAI.git](https://github.com/yourusername/ResumeAI.git)
+    cd ResumeAI
+    ```
 
-Create `backend/.env`:
-
+2.  **Environment Setup**:
+    Create a `.env` file in the `backend/` directory with your Azure OpenAI credentials:
 ```env
-AZURE_OPENAI_API_KEY=your_key
-AZURE_OPENAI_ENDPOINT=your_endpoint
-AZURE_OPENAI_DEPLOYMENT=your_chat_deployment
-AZURE_OPENAI_API_VERSION=2024-12-01-preview
-AZURE_OPENAI_EMBEDDING_DEPLOYMENT=your_embedding_deployment
-```
+    AZURE_OPENAI_ENDPOINT=your_endpoint
+    AZURE_OPENAI_API_KEY=your_key
+    AZURE_OPENAI_DEPLOYMENT=gpt-5.3-chat
+    ```
 
-### Frontend
-
+3.  **Install Dependencies**:
 ```bash
-cd frontend
-npm install
-npm run dev
-```
+    pip install -r requirements.txt
+    playwright install chromium
+    ```
 
-Open `http://localhost:5173`.
+4.  **Run the Backend**:
+```bash
+    python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
+    ```
 
-## Notes
+## Our Approach
 
-- JD analysis and resume parsing are cached. Optimization is intentionally not cached because it depends on both documents and template choices.
-- The UI highlights additions in green and modifications in yellow so users can see exactly what changed instead of trusting a black-box output.
+ResumeAI bridges the gap between your actual experience and recruiter expectations through four pillars:
+*   **Semantic JD Mapping**: Uses concept clustering to understand the context of job requirements.
+*   **Hallucination Prevention**: Enforces strict factual constraints so your resume remains truthful.
+*   **ATS-Ready Structure**: Standardized, clean HTML templates ensuring perfect parsing.
+*   **Impact Quantification**: Restructures content to highlight measurable achievements.
+
+## License
+
+This project is proprietary software developed by Baskar R.
