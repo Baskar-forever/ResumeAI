@@ -563,18 +563,27 @@ def check_hallucination(
 # ===================================================================
 
 
+# Replace your current compute_resume_evaluation with this:
 def compute_resume_evaluation(
     original_resume: ResumeData,
     optimized_resume: ResumeData,
     jd_analysis: JDAnalysis,
     llm_score: int,
 ) -> dict[str, Any]:
-    kw = compute_hybrid_keyword_analysis(optimized_resume, jd_analysis)
+    
+    # Calculate score for the original resume
+    orig_kw = compute_hybrid_keyword_analysis(original_resume, jd_analysis)
+    
+    # Calculate score for the optimized resume
+    opt_kw = compute_hybrid_keyword_analysis(optimized_resume, jd_analysis)
+    
     hal = check_hallucination(original_resume, optimized_resume)
+    
     return {
         "llm_score": llm_score,
-        "real_score": kw["score"],
-        "keyword_analysis": kw,
+        "real_score": opt_kw["score"],
+        "original_score": orig_kw["score"], 
+        "keyword_analysis": opt_kw,
         "hallucination": hal,
     }
 

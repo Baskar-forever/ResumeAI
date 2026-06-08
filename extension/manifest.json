@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "ResumeAI - Job Matcher",
+  "version": "1.0",
+  "description": "Instantly tailor your master resume for LinkedIn and Indeed jobs.",
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Open ResumeAI"
+  },
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://resumeai.works/*"
+  ]
+}

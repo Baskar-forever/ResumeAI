@@ -222,7 +222,10 @@ function renderReviewData(data) {
     document.getElementById('skills-matched-container').innerHTML = data.evaluation.keyword_analysis.matched_keywords.map(k => 
         `<span class="bg-green-100 text-green-800 text-xs px-2 py-1 rounded">${k.keyword}</span>`
     ).join('');
-    
+
+    document.getElementById('original-score').textContent = data.evaluation.original_score || 0;
+    document.getElementById('review-score').textContent = data.evaluation.real_score;
+        
     const missing = data.evaluation.keyword_analysis.missing_keywords;
     if(missing.length) {
         document.getElementById('skills-missing-wrapper').classList.remove('hidden');

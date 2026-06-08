@@ -142,6 +142,7 @@ class EvaluationBreakdown(BaseModel):
     """Explainable scoring details returned to the frontend."""
     llm_score: int = Field(..., ge=0, le=100)
     real_score: int = Field(..., ge=0, le=100)
+    original_score: int = Field(0, ge=0, le=100)
     keyword_analysis: KeywordAnalysisResult
     hallucination: HallucinationDetection
 
