@@ -46,4 +46,4 @@ function extractJobDescription() {
 }
 
 // Pass the result back to the popup
-extractJobDescription();    
+extractJobDescription();

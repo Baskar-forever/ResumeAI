@@ -1,23 +1,168 @@
-// popup.js
+// popup.js — ResumeAI Extension
 const API_URL = "https://resumeai.works/api/resume";
 let globalResumeData = null;
 
-const fileInput = document.getElementById("resume-upload");
-const btnExtract = document.getElementById("btn-extract");
-const jdInput = document.getElementById("jd-input");
+// Elements
+const fileInput   = document.getElementById("file-input");
+const btnExtract  = document.getElementById("btn-extract");
+const jdInput     = document.getElementById("jd-input");
 const btnGenerate = document.getElementById("btn-generate");
-const statusDiv = document.getElementById("status");
+const statusDiv   = document.getElementById("status");
+const progressBar = document.getElementById("progress-bar");
+const charCount   = document.getElementById("char-count");
+const dropzone    = document.getElementById("dropzone");
 
-// Containers for Progressive Disclosure
-const step2Container = document.getElementById("step-2-container");
-const step3Container = document.getElementById("step-3-container");
+// Cards
+const cardJd       = document.getElementById("card-jd");
+const cardGenerate = document.getElementById("card-generate");
 
-// 1. Upload Master Resume
+// Step labels / numbers
+const lbl1 = document.getElementById("lbl-1");
+const lbl2 = document.getElementById("lbl-2");
+const lbl3 = document.getElementById("lbl-3");
+const num1 = document.getElementById("num-1");
+const num2 = document.getElementById("num-2");
+
+// ─── Storage helpers ──────────────────────────────────────────────────────────
+
+function saveState() {
+    chrome.storage.session.set({
+        resumeData:   globalResumeData,
+        jdText:       jdInput.value,
+        fileName:     document.getElementById("file-name").textContent,
+        fileSize:     document.getElementById("file-size").textContent,
+        origScore:    document.getElementById("orig-score").textContent,
+        optScore:     document.getElementById("opt-score").textContent,
+        scoreDelta:   document.getElementById("score-delta").textContent,
+        scoreVisible: document.getElementById("score-display").classList.contains("show"),
+        statusText:   statusDiv.textContent,
+        statusType:   statusDiv.className
+    });
+}
+
+function restoreState(s) {
+    if (!s || !s.resumeData) return; // nothing saved yet
+
+    // Restore data
+    globalResumeData = s.resumeData;
+
+    // Restore file display
+    document.getElementById("file-name").textContent = s.fileName || "";
+    document.getElementById("file-size").textContent = s.fileSize || "";
+    document.getElementById("upload-prompt").style.display = "none";
+    document.getElementById("file-info").style.display     = "block";
+    dropzone.classList.add("has-file");
+    num1.classList.add("done");
+
+    // Restore JD text
+    if (s.jdText) {
+        jdInput.value = s.jdText;
+        charCount.textContent = s.jdText.length.toLocaleString();
+    }
+
+    // Show step 2 + 3 cards instantly (no animation on restore)
+    cardJd.classList.remove("hidden-card");
+    cardJd.classList.add("visible-card");
+    cardGenerate.style.display = "block";
+    cardGenerate.style.opacity = "1";
+
+    // Restore score if present
+    if (s.scoreVisible) {
+        document.getElementById("orig-score").textContent  = s.origScore  || "0";
+        document.getElementById("opt-score").textContent   = s.optScore   || "0";
+        document.getElementById("score-delta").textContent = s.scoreDelta || "+0%";
+        document.getElementById("score-display").classList.add("show");
+    }
+
+    // Restore progress bar
+    if (s.jdText && s.jdText.length > 50) {
+        setProgress(s.scoreVisible ? 100 : 66, s.scoreVisible ? 3 : 3);
+        num2.classList.add("done");
+    } else {
+        setProgress(33, 2);
+    }
+
+    // Restore status
+    if (s.statusText) setStatus(s.statusText, s.statusType || "");
+}
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function setStatus(msg, type = "") {
+    statusDiv.textContent = msg;
+    statusDiv.className   = type;
+}
+
+function setProgress(pct, activeStep) {
+    progressBar.style.width = pct + "%";
+    [lbl1, lbl2, lbl3].forEach((l, i) => {
+        l.className = "step-label";
+        if      (i + 1 < activeStep)  l.classList.add("done");
+        else if (i + 1 === activeStep) l.classList.add("active");
+    });
+}
+
+function revealCard(card) {
+    card.style.display = "block";
+    card.offsetHeight; // force reflow
+    card.classList.remove("hidden-card");
+    card.classList.add("visible-card", "fade-in");
+}
+
+function formatBytes(bytes) {
+    if (bytes < 1024)    return bytes + " B";
+    if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " KB";
+    return (bytes / 1048576).toFixed(2) + " MB";
+}
+
+// ─── File Upload ──────────────────────────────────────────────────────────────
+
+dropzone.addEventListener("click", () => fileInput.click());
+
+document.getElementById("btn-remove").addEventListener("click", (e) => {
+    e.stopPropagation();
+    removeFile();
+});
+
+function removeFile() {
+    fileInput.value  = "";
+    globalResumeData = null;
+
+    document.getElementById("upload-prompt").style.display = "";
+    document.getElementById("file-info").style.display     = "none";
+    dropzone.classList.remove("has-file");
+
+    cardJd.classList.add("hidden-card");
+    cardJd.classList.remove("visible-card");
+    cardGenerate.style.display  = "none";
+    cardGenerate.style.opacity  = "0";
+
+    document.getElementById("score-display").classList.remove("show");
+    jdInput.value = "";
+    charCount.textContent = "0";
+
+    num1.classList.remove("done");
+    num2.classList.remove("done");
+    setProgress(0, 1);
+    setStatus("");
+
+    // Clear saved state
+    chrome.storage.session.clear();
+}
+
 fileInput.addEventListener("change", async (e) => {
     const file = e.target.files[0];
     if (!file) return;
 
-    statusDiv.textContent = "Extracting resume data...";
+    document.getElementById("file-name").textContent        = file.name;
+    document.getElementById("file-size").textContent        = formatBytes(file.size);
+    document.getElementById("upload-prompt").style.display  = "none";
+    document.getElementById("file-info").style.display      = "block";
+    dropzone.classList.add("has-file");
+
+    setStatus("Extracting resume data…");
+    setProgress(15, 1);
+
     const formData = new FormData();
     formData.append("file", file);
 
@@ -25,73 +170,113 @@ fileInput.addEventListener("change", async (e) => {
         const response = await fetch(`${API_URL}/upload`, { method: "POST", body: formData });
         if (!response.ok) throw new Error("Upload failed");
         const data = await response.json();
-        
+
         globalResumeData = data.resume_data;
-        statusDiv.textContent = "Resume loaded! Paste or extract JD.";
-        
-        // UNHIDE Step 2 and Step 3 smoothly
-        step2Container.classList.remove("hidden");
-        step3Container.classList.remove("hidden");
-        // Small delay to allow display block to apply before fading in
+        num1.classList.add("done");
+        setProgress(33, 2);
+        setStatus("Resume loaded! Paste or auto-extract a job description.", "success");
+
+        revealCard(cardJd);
+        cardGenerate.style.display = "block";
         setTimeout(() => {
-            step2Container.classList.remove("opacity-0");
-            step3Container.classList.remove("opacity-0");
-        }, 50);
+            cardGenerate.style.opacity    = "1";
+            cardGenerate.style.transition = "opacity 0.3s";
+        }, 80);
+
+        saveState();
 
     } catch (err) {
-        statusDiv.textContent = "Error parsing resume. Try again.";
+        setStatus("Error parsing resume. Please try again.", "error");
+        removeFile();
     }
 });
 
-// 2. Auto-Extract Feature
+// Drag-and-drop
+dropzone.addEventListener("dragover",  (e) => { e.preventDefault(); dropzone.classList.add("drag-over"); });
+dropzone.addEventListener("dragleave", ()  => dropzone.classList.remove("drag-over"));
+dropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropzone.classList.remove("drag-over");
+    const file = e.dataTransfer.files[0];
+    if (file && file.type === "application/pdf") {
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        fileInput.files = dt.files;
+        fileInput.dispatchEvent(new Event("change"));
+    } else {
+        setStatus("Only PDF files are supported.", "error");
+    }
+});
+
+// ─── Auto-Extract ─────────────────────────────────────────────────────────────
+
 btnExtract.addEventListener("click", async () => {
-    statusDiv.textContent = "Scanning page...";
+    setStatus("Scanning page…");
     btnExtract.disabled = true;
-    
+
     try {
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        
         const results = await chrome.scripting.executeScript({
             target: { tabId: tab.id },
-            files: ["content.js"]
+            files:  ["content.js"]
         });
 
         const jdText = results[0].result;
-        
+
         if (jdText && jdText.length > 50) {
             jdInput.value = jdText;
-            statusDiv.textContent = "✨ JD extracted successfully!";
+            charCount.textContent = jdText.length.toLocaleString();
+            setStatus("✨ Job description extracted!", "success");
+            setProgress(66, 3);
+            num2.classList.add("done");
+            saveState();
         } else {
-            statusDiv.textContent = "Couldn't detect JD. Paste manually.";
+            setStatus("Couldn't detect a JD on this page. Paste manually.", "error");
         }
     } catch (err) {
-        statusDiv.textContent = "Cannot read this page.";
+        setStatus("Cannot read this page.", "error");
     } finally {
         btnExtract.disabled = false;
     }
 });
 
-// 3. Generate the PDF
-btnGenerate.addEventListener("click", async () => {
-    const currentJdText = jdInput.value.trim();
+// ─── Live char count ──────────────────────────────────────────────────────────
 
-    if (!globalResumeData || currentJdText.length < 50) {
-        statusDiv.textContent = "Missing resume or valid JD.";
-        return;
+jdInput.addEventListener("input", () => {
+    const len = jdInput.value.length;
+    charCount.textContent = len.toLocaleString();
+    if (len > 50 && globalResumeData) {
+        setProgress(66, 3);
+        num2.classList.add("done");
+    }
+    saveState();
+});
+
+// ─── Generate PDF ─────────────────────────────────────────────────────────────
+
+btnGenerate.addEventListener("click", async () => {
+    const jdText = jdInput.value.trim();
+
+    if (!globalResumeData) {
+        setStatus("Please upload your master resume first.", "error"); return;
+    }
+    if (jdText.length < 50) {
+        setStatus("Job description is too short. Add more detail.", "error"); return;
     }
 
-    statusDiv.textContent = "Tailoring... (~15s)";
+    setStatus("Tailoring your resume… (~15s)");
+    setProgress(80, 3);
     btnGenerate.disabled = true;
-    btnGenerate.innerHTML = `<svg class="animate-spin h-3.5 w-3.5 mr-2 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"></path></svg> Generating PDF...`;
+    btnGenerate.innerHTML = `<div class="spinner"></div> Generating PDF…`;
 
     try {
         const response = await fetch(`${API_URL}/generate`, {
-            method: "POST",
+            method:  "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                resume_data: globalResumeData,
-                job_description: currentJdText,
-                template_id: "classic" 
+            body:    JSON.stringify({
+                resume_data:     globalResumeData,
+                job_description: jdText,
+                template_id:     "classic"
             })
         });
 
@@ -99,32 +284,40 @@ btnGenerate.addEventListener("click", async () => {
         const data = await response.json();
 
         const origScore = data.evaluation.original_score || 0;
-        const optScore = data.evaluation.real_score || 0;
-        
-        document.getElementById("ext-orig-score").textContent = origScore;
-        document.getElementById("ext-opt-score").textContent = optScore;
-        
-        const scoreDisplay = document.getElementById("score-display");
-        scoreDisplay.classList.remove("hidden");
-        scoreDisplay.classList.add("flex");
-        
-        // Exact PDF Naming Logic from your main website
-        const candidateName = globalResumeData.name;
-        const cleanName = candidateName ? candidateName.replace(/[^a-zA-Z0-9]/g, '_').replace(/_+/g, '_') : 'Candidate';
-        const dynamicFilename = `${cleanName}.pdf`;
-        
-        // Trigger Download
-        const link = document.createElement("a");
-        link.href = `data:application/pdf;base64,${data.pdf_base64}`;
-        link.download = dynamicFilename;
+        const optScore  = data.evaluation.real_score     || 0;
+        const delta     = optScore - origScore;
+
+        document.getElementById("orig-score").textContent  = origScore;
+        document.getElementById("opt-score").textContent   = optScore;
+        document.getElementById("score-delta").textContent = `+${delta}%`;
+        document.getElementById("score-display").classList.add("show");
+
+        // Trigger download
+        const cleanName = (globalResumeData.name || "Candidate")
+            .replace(/[^a-zA-Z0-9]/g, "_").replace(/_+/g, "_");
+        const link      = document.createElement("a");
+        link.href       = `data:application/pdf;base64,${data.pdf_base64}`;
+        link.download   = `${cleanName}.pdf`;
         link.click();
 
-        
-        statusDiv.textContent = `Success! ATS match improved by ${optScore - origScore}%.`;
+        setProgress(100, 3);
+        setStatus(`✅ Done! ATS score improved by ${delta}%.`, "success");
+        saveState();
+
     } catch (err) {
-        statusDiv.textContent = "Error generating PDF.";
+        setStatus("Error generating PDF. Please try again.", "error");
     } finally {
-        btnGenerate.disabled = false;
-        btnGenerate.textContent = "Generate Tailored Resume";
+        btnGenerate.disabled  = false;
+        btnGenerate.innerHTML = `
+            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+            </svg>
+            Generate Tailored Resume`;
     }
+});
+
+// ─── Restore state on popup open ─────────────────────────────────────────────
+
+chrome.storage.session.get(null, (saved) => {
+    restoreState(saved);
 });
