@@ -54,39 +54,38 @@
 <body
     class="bg-slate-50/50 text-slate-900 selection:bg-indigo-100 selection:text-indigo-900 antialiased h-screen flex overflow-hidden">
 
-    <aside class="w-64 bg-white border-r border-slate-200 flex-col hidden md:flex">
-        <div class="p-6">
-            <h1 class="text-xl font-bold flex items-center tracking-tight">
-                <div class="w-8 h-8 bg-slate-900 rounded-lg flex items-center justify-center mr-3">
-                    <i data-lucide="file-text" class="w-4 h-4 text-white"></i>
-                </div>
-                ResumeAI
-                <span class="ml-2 text-[10px] bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded font-bold">BETA</span>
-            </h1>
-            
-        </div>
-        <nav class="flex-1 px-4 space-y-1">
-            <a href="#" id="nav-wizard"
-                class="nav-btn flex items-center px-3 py-2 text-sm font-medium rounded-lg bg-slate-100 text-slate-900">
-                <i data-lucide="layout" class="w-4 h-4 mr-3 text-slate-500"></i> Tailored Resume
-            </a>
-            <a href="#" id="nav-applications"
-                class="nav-btn flex items-center px-3 py-2 text-sm font-medium rounded-lg text-slate-600 hover:bg-slate-50 hover:text-slate-900">
-                <i data-lucide="briefcase" class="w-4 h-4 mr-3 text-slate-400"></i> My Applications
-            </a>
-            <a href="#" id="nav-master"
-                class="nav-btn flex items-center px-3 py-2 text-sm font-medium rounded-lg text-slate-600 hover:bg-slate-50 hover:text-slate-900">
-                <i data-lucide="file-text" class="w-4 h-4 mr-3 text-slate-400"></i> Master Resumes
-            </a>
-        </nav>
-    </aside>
+    <!-- Replace your current <aside> with this: -->
+<aside id="sidebar" class="fixed inset-y-0 left-0 z-[100] w-64 bg-white border-r border-slate-200 transform -translate-x-full transition-transform duration-300 ease-in-out md:relative md:translate-x-0 flex flex-col h-full">
+    <div class="p-6">
+        <h1 class="text-xl font-bold flex items-center tracking-tight">
+            <div class="w-8 h-8 bg-slate-900 rounded-lg flex items-center justify-center mr-3">
+                <i data-lucide="file-text" class="w-4 h-4 text-white"></i>
+            </div>
+            ResumeAI
+            <span class="ml-2 px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-[10px] font-bold uppercase tracking-wider">Beta</span>
+        </h1>
+    </div>
+    <nav class="flex-1 px-4 space-y-1">
+        <a href="#" id="nav-wizard" class="nav-btn flex items-center px-3 py-2 text-sm font-medium rounded-lg bg-slate-100 text-slate-900">
+            <i data-lucide="layout" class="w-4 h-4 mr-3 text-slate-500"></i> Tailored Resume
+        </a>
+        <a href="#" id="nav-applications" class="nav-btn flex items-center px-3 py-2 text-sm font-medium rounded-lg text-slate-600 hover:bg-slate-50 hover:text-slate-900">
+            <i data-lucide="briefcase" class="w-4 h-4 mr-3 text-slate-400"></i> My Applications
+        </a>
+        <a href="#" id="nav-master" class="nav-btn flex items-center px-3 py-2 text-sm font-medium rounded-lg text-slate-600 hover:bg-slate-50 hover:text-slate-900">
+            <i data-lucide="file-text" class="w-4 h-4 mr-3 text-slate-400"></i> Master Resumes
+        </a>
+    </nav>
+</aside>
 
     <main class="flex-1 flex flex-col min-h-0 overflow-hidden relative">
-        <header class="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-6 md:hidden">
-            <span class="font-bold">ResumeAI</span>
-            <i data-lucide="menu" class="w-6 h-6"></i>
-        </header>
-
+        <!-- Update your header in ui.html -->
+            <header class="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-6 md:hidden">
+    <span class="font-bold">ResumeAI</span>
+    <button id="menu-toggle" class="p-2 focus:outline-none">
+        <i data-lucide="menu" class="w-6 h-6"></i>
+    </button>
+</header>
         <div id="loading-overlay" class="absolute inset-0 bg-slate-50 z-50 hidden flex-col items-center justify-center">
             <div class="relative w-24 h-24 mb-8">
                 <div class="absolute inset-0 border-4 border-slate-200 rounded-full"></div>
@@ -186,8 +185,7 @@
                         </div>
 
                         <!-- Added 'h-[50vh] overflow-y-auto' to make it scrollable on mobile -->
-                        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 h-[60vh] overflow-y-auto p-2"
-                            id="template-grid">
+                        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-6 pb-4" id="template-grid">
                             <!-- Templates rendered here -->
                         </div>
 
@@ -263,18 +261,20 @@
 
             <div id="view-applications-container" class="page-view hidden max-w-5xl mx-auto">
                 <h2 class="text-3xl font-bold text-slate-900 mb-6">My Applications</h2>
-                <div class="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
-                    <table class="w-full text-left border-collapse">
-                        <thead>
-                            <tr class="bg-slate-50 border-b text-sm font-medium text-slate-500">
-                                <th class="p-4">Date</th>
-                                <th class="p-4">Candidate Name</th>
-                                <th class="p-4">Match Score</th>
-                                <th class="p-4">Action</th>
-                            </tr>
-                        </thead>
-                        <tbody id="applications-table-body" class="divide-y divide-slate-100 text-sm"></tbody>
-                    </table>
+                <!-- Update this section in ui.html -->
+<div class="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm overflow-x-auto">
+    <table class="w-full text-left border-collapse min-w-[500px]"> <!-- Added min-w -->
+        <thead>
+            <tr class="bg-slate-50 border-b text-xs md:text-sm font-medium text-slate-500">
+                <th class="p-3 md:p-4">Date</th>
+                <th class="p-3 md:p-4">Candidate</th>
+                <th class="p-3 md:p-4">Score</th>
+                <th class="p-3 md:p-4">Action</th>
+            </tr>
+        </thead>
+        <tbody id="applications-table-body" class="divide-y divide-slate-100 text-xs md:text-sm"></tbody>
+    </table>
+</div>
                     <div id="empty-state" class="hidden p-12 text-center text-slate-500">
                         <i data-lucide="folder-open" class="w-12 h-12 mx-auto mb-3 text-slate-300"></i>
                         <p>No tailored resumes yet. Go create one!</p>
@@ -282,7 +282,7 @@
                 </div>
             </div>
 
-            <div id="view-master-container" class="page-view hidden max-w-5xl mx-auto">
+            <div id="view-master-container" class="page-view hidden w-full h-full max-w-5xl mx-auto px-6">
                 <h2 class="text-3xl font-bold text-slate-900 mb-6">Master Resumes</h2>
                 <div class="p-8 border-2 border-dashed border-slate-200 rounded-xl bg-slate-50 text-center">
                     <p class="text-slate-500">Your most recently uploaded master resume is stored here in memory.</p>
@@ -297,8 +297,35 @@
         </div>
     </main>
 
-    <script src="/static/main.js"></script>
-   
-</body>
+<script>
+    const menuBtn = document.getElementById('menu-toggle');
+    const sidebar = document.getElementById('sidebar');
+    const navLinks = document.querySelectorAll('#sidebar nav a');
 
+    if (menuBtn && sidebar) {
+        menuBtn.addEventListener('click', (e) => {
+            e.stopPropagation(); // Stop click from immediately triggering the document listener
+            // Simply slide the menu in and out
+            sidebar.classList.toggle('-translate-x-full');
+        });
+    }
+
+    // Auto-close when clicking a navigation link (mobile only)
+    navLinks.forEach(link => {
+        link.addEventListener('click', () => {
+            if (window.innerWidth < 768) {
+                sidebar.classList.add('-translate-x-full');
+            }
+        });
+    });
+
+    // BONUS: Auto-close when tapping outside the menu on the screen
+    document.addEventListener('click', (e) => {
+        if (window.innerWidth < 768 && !sidebar.contains(e.target) && !menuBtn.contains(e.target)) {
+            sidebar.classList.add('-translate-x-full');
+        }
+    });
+</script>
+<script src="/static/main.js"></script>
+</body>
 </html>

@@ -152,19 +152,17 @@ btnNext2.addEventListener('click', () => {
     updateView();
 });
 
-// --- Step 3: Updated Template Rendering ---
+// --- Step 3: Device-Agnostic Template Rendering ---
 function renderTemplates() {
     templateGrid.innerHTML = TEMPLATES.map(tmpl => `
-        <div onclick="selectTemplate('${tmpl.id}')" class="flex flex-col rounded-xl border-2 cursor-pointer overflow-hidden transition-all duration-200 ${selectedTemplateId === tmpl.id ? 'border-slate-900 ring-2 ring-slate-900/10' : 'border-slate-200'}">
-            <!-- Preview Box: Shrinks to save space on mobile -->
-            <div class="h-24 ${tmpl.color} flex-shrink-0 flex flex-col p-2">
+        <div onclick="selectTemplate('${tmpl.id}')" class="flex flex-col rounded-xl border-2 cursor-pointer overflow-hidden transition-all duration-200 ${selectedTemplateId === tmpl.id ? 'border-slate-900 ring-2 ring-slate-900/10' : 'border-slate-200 hover:border-slate-300'}">
+            <div class="h-28 ${tmpl.color} flex-shrink-0 flex flex-col p-3 overflow-hidden">
                 <div class="w-1/2 h-2 bg-slate-300 rounded mb-2"></div>
                 <div class="w-full h-1.5 bg-slate-200 rounded mb-1"></div>
             </div>
-            <!-- Name Area: Always rendered -->
-            <div class="p-3 bg-white border-t border-slate-100 flex-grow">
-                <h3 class="font-semibold text-sm text-slate-900">${tmpl.name}</h3>
-                <p class="text-[10px] text-slate-500 uppercase">${tmpl.type}</p>
+            <div class="p-3 bg-white border-t border-slate-100 flex-grow min-h-[60px]">
+                <h3 class="font-bold text-xs sm:text-sm text-slate-900 leading-tight">${tmpl.name}</h3>
+                <p class="text-[9px] sm:text-[10px] text-slate-500 uppercase tracking-wider mt-1">${tmpl.type}</p>
             </div>
         </div>
     `).join('');
@@ -275,30 +273,33 @@ function renderApplicationsHistory() {
     const history = JSON.parse(localStorage.getItem('resumeHistory') || '[]');
     const tbody = document.getElementById('applications-table-body');
     const emptyState = document.getElementById('empty-state');
-    
+          
     if (history.length === 0) {
         tbody.innerHTML = '';
         emptyState.classList.remove('hidden');
         return;
     }
-    
+          
     emptyState.classList.add('hidden');
     tbody.innerHTML = history.map(item => `
         <tr class="hover:bg-slate-50 transition-colors">
             <td class="p-4 text-slate-500">${item.date}</td>
             <td class="p-4 font-medium">${item.name}</td>
             <td class="p-4"><span class="bg-green-100 text-green-800 text-xs px-2 py-1 rounded">${item.score}%</span></td>
-            <td class="p-4">
-                <button onclick="downloadFromHistory('${item.id}')" class="text-indigo-600 hover:underline text-sm font-semibold">Download PDF</button>
+            <td class="p-4 flex items-center space-x-3">
+                <button onclick="downloadFromHistory('${item.id}')" class="text-indigo-600 hover:underline text-sm font-semibold">Download</button>
+                <button onclick="deleteFromHistory('${item.id}')" class="text-red-500 hover:underline text-sm font-semibold">Delete</button>
             </td>
         </tr>
     `).join('');
 }
 
-window.downloadFromHistory = function(id) {
-    const history = JSON.parse(localStorage.getItem('resumeHistory') || '[]');
-    const item = history.find(h => h.id.toString() === id.toString());
-    if (item) triggerDownload(item.pdf, item.name);
+// Add this function to handle the deletion
+window.deleteFromHistory = function(id) {
+    let history = JSON.parse(localStorage.getItem('resumeHistory') || '[]');
+    history = history.filter(h => h.id.toString() !== id.toString());
+    localStorage.setItem('resumeHistory', JSON.stringify(history));
+    renderApplicationsHistory(); // Re-render the table
 };
 
 function renderMasterResume() {

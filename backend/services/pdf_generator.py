@@ -52,20 +52,15 @@ async def generate_pdf(html_content: str) -> bytes:
     page = await browser.new_page()
     
     try:
-        # Set the HTML content directly (no file I/O needed)
-        await page.set_content(html_content, wait_until="networkidle")
+        # Change 'networkidle' to 'domcontentloaded' for instant rendering
+        await page.set_content(html_content, wait_until="domcontentloaded")
         
         # Generate PDF with print-friendly settings
         pdf_bytes = await page.pdf(
             format="A4",
             print_background=True,
-            page_ranges="1-2",
-            margin={
-                "top": "0mm",
-                "right": "0mm",
-                "bottom": "0mm",
-                "left": "0mm",
-            },
+            # Removed unnecessary page_ranges limit
+            margin={"top": "0mm", "right": "0mm", "bottom": "0mm", "left": "0mm"},
             prefer_css_page_size=True,
         )
         

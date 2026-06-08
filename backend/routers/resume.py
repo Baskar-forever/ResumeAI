@@ -5,6 +5,7 @@ Handles resume upload, optimization, and PDF generation.
 
 import base64
 import json
+import asyncio
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from fastapi.responses import StreamingResponse
 from models.schemas import GenerateRequest, UploadResponse, GenerateResponse, PreviewResponse
@@ -116,8 +117,9 @@ async def upload_resume(
 async def generate_resume(request: GenerateRequest):
     """
     The main pipeline: optimize resume for JD, inject into template, generate PDF.
-    Returns PDF file + match analysis as multipart or JSON with download URL.
+    This version is optimized for stability and correct data handling.
     """
+    
     # Step 1: Analyze the job description
     try:
         jd_analysis = await ai_engine.analyze_job_description(request.job_description)
@@ -125,9 +127,12 @@ async def generate_resume(request: GenerateRequest):
         raise HTTPException(500, f"JD analysis failed: {str(e)}")
 
     # Step 2: Optimize resume content
+    # We use request.resume_data which is already available from the upload step
     try:
         optimized = await ai_engine.optimize_resume(
-            request.resume_data, jd_analysis, request.job_description
+            request.resume_data, 
+            jd_analysis, 
+            request.job_description
         )
     except Exception as e:
         raise HTTPException(500, f"Resume optimization failed: {str(e)}")
@@ -151,6 +156,7 @@ async def generate_resume(request: GenerateRequest):
     except Exception as e:
         raise HTTPException(500, f"PDF generation failed: {str(e)}")
 
+    # Step 5: Build and return the final response
     return _build_generation_response(
         request.resume_data,
         optimized,

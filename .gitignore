@@ -28,3 +28,8 @@ ms-playwright/
 *.log
 *.tmp
 temp/
+scripts/
+scripts
+
+deploy/
+deploy
