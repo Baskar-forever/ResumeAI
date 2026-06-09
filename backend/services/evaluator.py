@@ -17,7 +17,7 @@ import re
 from typing import Any
 
 from dotenv import load_dotenv
-from openai import AzureOpenAI
+from openai import AsyncAzureOpenAI
 
 from models.schemas import JDAnalysis, ResumeData
 
@@ -28,7 +28,7 @@ _WHITESPACE_PATTERN = re.compile(r"\s+")
 _TOKEN_PATTERN = re.compile(r"[a-z0-9+#./&-]+")
 _EMBEDDING_DEPLOYMENT = os.getenv("AZURE_OPENAI_EMBEDDING_DEPLOYMENT")
 
-_client: AzureOpenAI | None = None
+_client: AsyncAzureOpenAI | None = None
 
 # ===================================================================
 # Tuning knobs — adjust these after running the test suite
@@ -143,10 +143,10 @@ BASE_CONCEPT_MAP: dict[str, list[str]] = {
 # ===================================================================
 
 
-def _get_client() -> AzureOpenAI:
+def _get_client() -> AsyncAzureOpenAI:
     global _client
     if _client is None:
-        _client = AzureOpenAI(
+        _client = AsyncAzureOpenAI(
             api_version=os.getenv("AZURE_OPENAI_API_VERSION", "2024-12-01-preview"),
             azure_endpoint=os.getenv("AZURE_OPENAI_ENDPOINT"),
             api_key=os.getenv("AZURE_OPENAI_API_KEY"),

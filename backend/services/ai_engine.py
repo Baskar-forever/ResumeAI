@@ -49,7 +49,7 @@ async def _call_llm(system_prompt: str, user_prompt: str, temperature: float | N
     response = await client.chat.completions.create(**request_args) 
     return response.choices[0].message.content
 
-DEPLOYMENT = os.getenv("AZURE_OPENAI_DEPLOYMENT", "gpt-5.3-chat-latest")
+DEPLOYMENT = os.getenv("AZURE_OPENAI_DEPLOYMENT")
 
 
 def _hash_text(text: str) -> str:
@@ -69,26 +69,6 @@ def _cache_set(cache: OrderedDict[str, dict], key: str, value: dict) -> None:
     cache.move_to_end(key)
     while len(cache) > CACHE_MAXSIZE:
         cache.popitem(last=False)
-
-
-async def _call_llm(system_prompt: str, user_prompt: str, temperature: float | None = None) -> str:
-    """Make a single LLM call and return the response text."""
-    client = _get_client()
-    request_args = {
-        "model": DEPLOYMENT,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        "max_completion_tokens": 4096,
-        "response_format": {"type": "json_object"},
-    }
-    # Some Azure GPT-5 deployments only accept the model default temperature.
-    if temperature is not None:
-        request_args["temperature"] = temperature
-
-    response = await client.chat.completions.create(**request_args)
-    return response.choices[0].message.content
 
 
 def _string_or_default(value, default: str = "") -> str:

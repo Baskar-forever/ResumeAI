@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
 
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, FileResponse
 load_dotenv()
 
 # Playwright requires a Windows event loop policy with subprocess support.
@@ -59,6 +59,17 @@ async def serve_landing_page():
     """Serves the marketing landing page."""
     with open("/home/ubuntu/ResumeAI/index.html", "r", encoding="utf-8") as f:
         return HTMLResponse(content=f.read())
+
+
+@app.get("/sitemap.xml")
+async def serve_sitemap():
+    """Serves the XML sitemap for Google Search Console."""
+    return FileResponse("/home/ubuntu/ResumeAI/sitemap.xml", media_type="application/xml")
+
+@app.get("/robots.txt")
+async def serve_robots():
+    """Serves the robots.txt file for web crawlers."""
+    return FileResponse("/home/ubuntu/ResumeAI/robots.txt", media_type="text/plain")
 
 @app.get("/app")
 async def serve_app_interface():
