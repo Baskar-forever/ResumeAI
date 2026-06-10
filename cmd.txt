@@ -1,0 +1,3 @@
+sudo systemctl restart resumeai.service
+
+ sudo journalctl -u resumeai.service -n 50 --no-pager

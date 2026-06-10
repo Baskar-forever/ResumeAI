@@ -82,6 +82,21 @@ async def health_check():
     """Health check endpoint."""
     return {"status": "healthy", "service": "AI Resume Tailoring Tool"}
 
+@app.get("/privacy")
+async def serve_privacy():
+    with open("/home/ubuntu/ResumeAI/privacy.html", "r", encoding="utf-8") as f:
+        return HTMLResponse(content=f.read())
+
+@app.get("/terms")
+async def serve_terms():
+    with open("/home/ubuntu/ResumeAI/terms.html", "r", encoding="utf-8") as f:
+        return HTMLResponse(content=f.read())
+
+@app.get("/extension-permissions")
+async def serve_extension_permissions():
+    with open("/home/ubuntu/ResumeAI/extension-permissions.html", "r", encoding="utf-8") as f:
+        return HTMLResponse(content=f.read())
+
 
 frontend_dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 if frontend_dist.exists():
