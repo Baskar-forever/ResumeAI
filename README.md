@@ -129,11 +129,9 @@ Users are responsible for reviewing generated content before submitting applicat
 
 Baskar R
 
-LinkedIn: <your-linkedin>
+LinkedIn: [<your-linkedin>](https://www.linkedin.com/in/baskar-g-ceo/)
 
 ## License
 
 MIT License
 
-```
-```
