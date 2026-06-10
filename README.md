@@ -1,59 +1,139 @@
-# ResumeAI: AI-Powered Resume Tailoring
+# ResumeAI
 
-ResumeAI is a high-performance, stateless SaaS platform that helps job seekers land more interviews by instantly tailoring their master resumes to specific job descriptions. 
+ResumeAI is an AI-powered resume tailoring platform that helps job seekers customize resumes for specific job descriptions while preserving the accuracy of their original experience.
 
-Built for speed and ATS (Applicant Tracking System) compatibility, ResumeAI uses advanced semantic analysis to highlight relevant skills and experience without fabricating information.
+The project focuses on improving resume relevance, ATS compatibility, and application quality through AI-assisted resume optimization.
 
-## Key Features
+## Features
 
-*   **Precision-Tailoring Engine**: Uses semantic mapping to align your experience with job-specific keywords.
-*   **ATS-Optimized Formatting**: Generates pixel-perfect PDFs designed for maximum readability by automated recruiting software.
-*   **Impact Quantification**: Automatically restructures experience bullets to prioritize measurable outcomes and action verbs.
-*   **Privacy-First Architecture**: Stateless processing means your data is never stored on a server; it is processed in memory and discarded.
-*   **Hallucination Prevention**: Strict constraints ensure the AI never fabricates skills or history.
+* Resume parsing from PDF
+* Job description analysis
+* AI-assisted resume tailoring
+* ATS-friendly PDF generation
+* Browser extension integration (Microsoft Edge)
+* FastAPI-based asynchronous backend
+* Privacy-focused processing
 
 ## Technology Stack
 
-*   **Backend**: FastAPI (Python) for asynchronous, high-concurrency request handling.
-*   **AI Engine**: Azure OpenAI (GPT-5.3-chat) for semantic extraction and optimization.
-*   **PDF Engine**: Headless Chromium (Playwright) for precise, print-optimized document rendering.
-*   **Frontend**: Tailwind CSS for a modern, responsive user interface.
+### Backend
+
+* Python
+* FastAPI
+* AsyncIO
+
+### AI
+
+* Azure OpenAI
+
+### PDF Generation
+
+* Playwright
+* Headless Chromium
+
+### Frontend
+
+* HTML
+* Tailwind CSS
+* JavaScript
+
+### Infrastructure
+
+* Oracle Cloud Free Tier
+
+## Architecture
+
+User Upload
+↓
+Resume Parsing
+↓
+Job Description Analysis
+↓
+AI Tailoring Engine
+↓
+Resume Generation
+↓
+PDF Export
 
 ## Quick Start
 
-1.  **Clone the repository**:
-```bash
-    git clone [https://github.com/yourusername/ResumeAI.git](https://github.com/yourusername/ResumeAI.git)
-    cd ResumeAI
-    ```
+### Clone Repository
 
-2.  **Environment Setup**:
-    Create a `.env` file in the `backend/` directory with your Azure OpenAI credentials:
+```bash
+git clone https://github.com/YOUR_USERNAME/ResumeAI.git
+cd ResumeAI
+```
+
+### Environment Variables
+
+Create a `.env` file:
+
 ```env
-    AZURE_OPENAI_ENDPOINT=your_endpoint
-    AZURE_OPENAI_API_KEY=your_key
-    AZURE_OPENAI_DEPLOYMENT=gpt-5.3-chat
-    ```
+AZURE_OPENAI_ENDPOINT=
+AZURE_OPENAI_API_KEY=
+AZURE_OPENAI_DEPLOYMENT=
+```
 
-3.  **Install Dependencies**:
+### Install Dependencies
+
 ```bash
-    pip install -r requirements.txt
-    playwright install chromium
-    ```
+pip install -r requirements.txt
+playwright install chromium
+```
 
-4.  **Run the Backend**:
+### Run Application
+
 ```bash
-    python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
-    ```
+uvicorn backend.main:app --host 0.0.0.0 --port 8000
+```
 
-## Our Approach
+## Browser Extension
 
-ResumeAI bridges the gap between your actual experience and recruiter expectations through four pillars:
-*   **Semantic JD Mapping**: Uses concept clustering to understand the context of job requirements.
-*   **Hallucination Prevention**: Enforces strict factual constraints so your resume remains truthful.
-*   **ATS-Ready Structure**: Standardized, clean HTML templates ensuring perfect parsing.
-*   **Impact Quantification**: Restructures content to highlight measurable achievements.
+ResumeAI includes a Microsoft Edge extension that helps streamline resume tailoring directly from supported job application pages.
+
+Supported platforms currently include:
+
+* LinkedIn
+* Indeed
+
+## Roadmap
+
+* Gemini support
+* Additional LLM providers
+* Bring Your Own API Key (BYOK)
+* OpenRouter integration
+* Extension enhancements
+* Open-source community contributions
+
+## Demo
+
+Website:
+https://resumeai.works
+
+Privacy Policy:
+https://resumeai.works/privacy
+
+Terms of Service:
+https://resumeai.works/terms
+
+Extension Permissions:
+https://resumeai.works/extension-permissions
+
+## Disclaimer
+
+ResumeAI is designed to assist with resume customization and does not guarantee interviews, job offers, employment outcomes, or ATS rankings.
+
+Users are responsible for reviewing generated content before submitting applications.
+
+## Author
+
+Baskar R
+
+LinkedIn: <your-linkedin>
 
 ## License
 
-This project is proprietary software developed by Baskar R.
+MIT License
+
+```
+```
