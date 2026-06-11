@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ResumeAI — Under Maintenance</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22><rect width=%2224%22 height=%2224%22 rx=%226%22 fill=%22%230f172a%22/><g fill=%22none%22 stroke=%22white%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22 transform=%22translate(4,4) scale(0.66)%22><path d=%22M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z%22/><polyline points=%2214 2 14 8 20 8%22/><line x1=%2216%22 y1=%2213%22 x2=%228%22 y2=%2213%22/><line x1=%2216%22 y1=%2217%22 x2=%228%22 y2=%2217%22/><line x1=%2210%22 y1=%229%22 x2=%228%22 y2=%229%22/></g></svg>">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+
+        @keyframes float {
+            0%, 100% { transform: translateY(0px); }
+            50%       { transform: translateY(-10px); }
+        }
+        @keyframes pulse-ring {
+            0%   { transform: scale(0.9); opacity: 0.6; }
+            100% { transform: scale(1.4); opacity: 0; }
+        }
+        @keyframes progress {
+            0%   { width: 0%; }
+            40%  { width: 55%; }
+            70%  { width: 78%; }
+            100% { width: 90%; }
+        }
+        .float-icon   { animation: float 3s ease-in-out infinite; }
+        .pulse-ring   { animation: pulse-ring 1.8s ease-out infinite; }
+        .progress-bar { animation: progress 8s ease-out forwards; }
+
+        /* Dotted grid background */
+        body {
+            background-color: #f8fafc;
+            background-image: radial-gradient(circle, #cbd5e1 1px, transparent 1px);
+            background-size: 24px 24px;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-center px-4">
+
+    <!-- Card -->
+    <div class="bg-white rounded-3xl shadow-xl border border-slate-200 max-w-md w-full p-8 md:p-10 text-center relative overflow-hidden">
+
+        <!-- Decorative top stripe -->
+        <div class="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-indigo-500 via-blue-500 to-indigo-400 rounded-t-3xl"></div>
+
+        <!-- Animated icon -->
+        <div class="relative inline-flex items-center justify-center mb-6 mt-2">
+            <span class="pulse-ring absolute w-20 h-20 rounded-full bg-indigo-100"></span>
+            <div class="float-icon relative z-10 w-16 h-16 bg-indigo-50 border-2 border-indigo-100 rounded-2xl flex items-center justify-center shadow-sm">
+                <svg class="w-8 h-8 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.8">
+                    <path stroke-linecap="round" stroke-linejoin="round"
+                        d="M11.42 15.17L17.25 21A2.652 2.652 0 0021 17.25l-5.877-5.877M11.42 15.17l2.496-3.03c.317-.384.74-.626 1.208-.766M11.42 15.17l-4.655 5.653a2.548 2.548 0 11-3.586-3.586l6.837-5.63m5.108-.233c.55-.164 1.163-.188 1.743-.14a4.5 4.5 0 004.486-6.336l-3.276 3.277a3.004 3.004 0 01-2.25-2.25l3.276-3.276a4.5 4.5 0 00-6.336 4.486c.091 1.076-.071 2.264-.904 2.95l-.102.085m-1.745 1.437L5.909 7.5H4.5L2.25 3.75l1.5-1.5L7.5 4.5v1.409l4.26 4.26m-1.745 1.437l1.745-1.437m6.615 8.206L15.75 15.75M4.867 19.125h.008v.008h-.008v-.008z"/>
+                </svg>
+            </div>
+        </div>
+
+        <!-- Headline -->
+        <h1 class="text-2xl font-bold text-slate-900 mb-2">We're tuning things up</h1>
+        <p class="text-slate-500 text-sm leading-relaxed mb-6">
+            ResumeAI is temporarily offline for scheduled maintenance.<br>
+            We're upgrading our AI infrastructure to serve you better.
+        </p>
+
+        <!-- Status pills -->
+        <div class="flex flex-col gap-2 mb-6 text-left">
+
+            <div class="flex items-center gap-3 bg-green-50 border border-green-200 rounded-xl px-4 py-2.5">
+                <span class="w-2 h-2 rounded-full bg-green-500 flex-shrink-0"></span>
+                <span class="text-sm text-green-800 font-medium">Website &amp; Extension</span>
+                <span class="ml-auto text-xs text-green-600 font-semibold">Operational</span>
+            </div>
+
+            <div class="flex items-center gap-3 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5">
+                <span class="w-2 h-2 rounded-full bg-amber-400 flex-shrink-0 animate-pulse"></span>
+                <span class="text-sm text-amber-800 font-medium">AI Resume Tailoring</span>
+                <span class="ml-auto text-xs text-amber-600 font-semibold">Updating</span>
+            </div>
+
+            <div class="flex items-center gap-3 bg-green-50 border border-green-200 rounded-xl px-4 py-2.5">
+                <span class="w-2 h-2 rounded-full bg-green-500 flex-shrink-0"></span>
+                <span class="text-sm text-green-800 font-medium">PDF Export</span>
+                <span class="ml-auto text-xs text-green-600 font-semibold">Operational</span>
+            </div>
+
+        </div>
+
+        <!-- Progress bar -->
+        <div class="mb-6">
+            <div class="flex justify-between text-xs text-slate-400 mb-1.5">
+                <span>Restoring service…</span>
+                <span id="progress-pct">Loading</span>
+            </div>
+            <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                <div class="progress-bar h-full bg-gradient-to-r from-indigo-500 to-blue-400 rounded-full"></div>
+            </div>
+        </div>
+
+        <!-- ETA box -->
+        <div class="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 mb-6">
+            <p class="text-xs text-slate-500 mb-0.5">Estimated restoration</p>
+            <p class="text-sm font-semibold text-slate-800" id="eta-text">Calculating…</p>
+        </div>
+
+        <!-- Notify me -->
+        <p class="text-xs text-slate-400 mb-3">Get notified when we're back</p>
+        <div class="flex gap-2">
+            <input
+                id="notify-email"
+                type="email"
+                placeholder="your@email.com"
+                class="flex-1 text-sm border border-slate-200 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300 focus:border-indigo-400 transition-all"
+            />
+            <button
+                onclick="handleNotify()"
+                class="bg-slate-900 hover:bg-indigo-700 text-white text-sm font-semibold px-4 py-2 rounded-xl transition-colors flex-shrink-0"
+            >
+                Notify me
+            </button>
+        </div>
+        <p id="notify-msg" class="text-xs mt-2 text-green-600 hidden">✓ We'll email you the moment we're back!</p>
+
+    </div>
+
+    <!-- Footer -->
+    <div class="mt-6 text-center text-xs text-slate-400 space-x-3">
+        <a href="mailto:your-baskargceo@gmail.com" class="hover:text-indigo-600 underline">Contact us</a>
+        <span>·</span>
+        <a href="/privacy" class="hover:text-indigo-600 underline">Privacy Policy</a>
+        <span>·</span>
+        <span>ResumeAI Beta v1.0</span>
+    </div>
+
+    <script>
+        // ── ETA countdown (set your own target date here) ──────────────────
+        const ETA = new Date();
+        ETA.setDate(ETA.getDate() + 2); // default: 2 days from now
+        // To set a specific date: new Date('2025-07-01T10:00:00')
+
+        function updateETA() {
+            const now  = new Date();
+            const diff = ETA - now;
+            if (diff <= 0) {
+                document.getElementById('eta-text').textContent = 'Any moment now…';
+                return;
+            }
+            const h = Math.floor(diff / 3_600_000);
+            const m = Math.floor((diff % 3_600_000) / 60_000);
+            document.getElementById('eta-text').textContent =
+                h > 24
+                    ? `~${Math.ceil(h / 24)} day(s)`
+                    : `~${h}h ${m}m remaining`;
+        }
+        updateETA();
+        setInterval(updateETA, 60_000);
+
+        // ── Progress % label ───────────────────────────────────────────────
+        const pct = document.getElementById('progress-pct');
+        let p = 0;
+        const pi = setInterval(() => {
+            if (p >= 90) { clearInterval(pi); pct.textContent = '90%'; return; }
+            p = Math.min(90, p + Math.floor(Math.random() * 4) + 1);
+            pct.textContent = p + '%';
+        }, 400);
+
+        // ── Notify me ─────────────────────────────────────────────────────
+        function handleNotify() {
+            const email = document.getElementById('notify-email').value.trim();
+            const msg   = document.getElementById('notify-msg');
+            if (!email || !email.includes('@')) {
+                document.getElementById('notify-email').classList.add('border-red-400');
+                return;
+            }
+            // POST to your own endpoint, or just show the thank-you message.
+            // fetch('/api/notify', { method: 'POST', body: JSON.stringify({ email }), headers: {'Content-Type':'application/json'} });
+            msg.classList.remove('hidden');
+            document.getElementById('notify-email').value = '';
+        }
+    </script>
+
+</body>
+</html>

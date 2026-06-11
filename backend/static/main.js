@@ -5,10 +5,11 @@ let globalResumeData = null;
 let generatedPdfBase64 = null;
 
 const TEMPLATES = [
-    { id: 'classic', name: 'The Clean Classic', type: 'Professional', color: 'bg-slate-100' },
-    { id: 'modern', name: 'The Balanced', type: 'Creative', color: 'bg-blue-50' },
-    { id: 'developer', name: 'The Developer', type: 'Technical', color: 'bg-stone-100' },
-    { id: 'compact', name: 'The Compact', type: 'High Density', color: 'bg-indigo-50' }
+    { id: 'classic',      name: 'The Clean Classic', type: 'Professional',  color: 'bg-slate-100',  accent: '#111827' },
+    { id: 'classic_blue', name: 'Classic Blue',       type: 'Professional',  color: 'bg-blue-50',    accent: '#1a56db' },
+    { id: 'modern',       name: 'The Balanced',       type: 'Creative',      color: 'bg-teal-50',    accent: '#0f766e' },
+    { id: 'developer',    name: 'The Developer',      type: 'Technical',     color: 'bg-stone-100',  accent: '#6366f1' },
+    { id: 'compact',      name: 'The Compact',        type: 'High Density',  color: 'bg-indigo-50',  accent: '#334155' }
 ];
 
 // --- DOM Elements ---
@@ -156,10 +157,32 @@ btnNext2.addEventListener('click', () => {
 function renderTemplates() {
     templateGrid.innerHTML = TEMPLATES.map(tmpl => `
         <div onclick="selectTemplate('${tmpl.id}')" class="flex flex-col rounded-xl border-2 cursor-pointer overflow-hidden transition-all duration-200 ${selectedTemplateId === tmpl.id ? 'border-slate-900 ring-2 ring-slate-900/10' : 'border-slate-200 hover:border-slate-300'}">
-            <div class="h-28 ${tmpl.color} flex-shrink-0 flex flex-col p-3 overflow-hidden">
-                <div class="w-1/2 h-2 bg-slate-300 rounded mb-2"></div>
-                <div class="w-full h-1.5 bg-slate-200 rounded mb-1"></div>
+            <!-- Thumbnail preview area -->
+            <div class="relative h-28 ${tmpl.color} flex-shrink-0 overflow-hidden">
+                <!-- Mini resume skeleton lines -->
+                <div class="absolute inset-0 flex flex-col p-3">
+                    <div class="w-1/2 h-2 rounded mb-1" style="background:${tmpl.accent};opacity:0.8"></div>
+                    <div class="w-1/3 h-1.5 bg-slate-300 rounded mb-2"></div>
+                    <div class="w-full h-0.5 rounded mb-2" style="background:${tmpl.accent};opacity:0.4"></div>
+                    <div class="w-1/4 h-1.5 rounded mb-1" style="background:${tmpl.accent};opacity:0.6"></div>
+                    <div class="w-full h-1 bg-slate-200 rounded mb-1"></div>
+                    <div class="w-full h-1 bg-slate-200 rounded mb-1"></div>
+                    <div class="w-4/5 h-1 bg-slate-200 rounded"></div>
+                </div>
+                <!-- Preview button — top-right corner -->
+                <button
+                    onclick="event.stopPropagation(); openTemplatePreview('${tmpl.id}', '${tmpl.name}')"
+                    class="absolute top-1.5 right-1.5 z-10 flex items-center gap-1 bg-white/90 hover:bg-white text-slate-700 hover:text-slate-900 text-[9px] font-semibold px-2 py-1 rounded-md shadow-sm border border-slate-200 transition-all duration-150"
+                    title="Preview ${tmpl.name}"
+                >
+                    <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>
+                    </svg>
+                    Preview
+                </button>
             </div>
+            <!-- Card footer -->
             <div class="p-3 bg-white border-t border-slate-100 flex-grow min-h-[60px]">
                 <h3 class="font-bold text-xs sm:text-sm text-slate-900 leading-tight">${tmpl.name}</h3>
                 <p class="text-[9px] sm:text-[10px] text-slate-500 uppercase tracking-wider mt-1">${tmpl.type}</p>
@@ -167,6 +190,47 @@ function renderTemplates() {
         </div>
     `).join('');
 }
+
+// --- Template Preview Modal ---
+window.openTemplatePreview = function(id, name) {
+    // Create modal if it doesn't exist
+    let modal = document.getElementById('template-preview-modal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'template-preview-modal';
+        modal.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 md:p-8';
+        modal.innerHTML = `
+            <div class="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
+                <div class="flex items-center justify-between px-6 py-4 border-b border-slate-200 flex-shrink-0">
+                    <div>
+                        <h3 id="preview-modal-title" class="font-bold text-slate-900 text-base"></h3>
+                        <p class="text-xs text-slate-500 mt-0.5">Sample preview — your actual resume will use your data</p>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button id="preview-use-btn" class="text-xs font-semibold bg-slate-900 text-white px-4 py-1.5 rounded-lg hover:bg-slate-700 transition-colors">Use this template</button>
+                        <button onclick="document.getElementById('template-preview-modal').remove()" class="text-slate-400 hover:text-slate-700 p-1 rounded-lg hover:bg-slate-100 transition-colors">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                        </button>
+                    </div>
+                </div>
+                <div class="overflow-auto flex-1 bg-slate-100 p-6">
+                    <div class="bg-white rounded-xl shadow overflow-hidden" style="margin:0 auto;">
+                        <iframe id="preview-iframe" class="w-full block" style="height:800px;border:none;" src=""></iframe>
+                    </div>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+        // Close on backdrop click
+        modal.addEventListener('click', (e) => { if (e.target === modal) modal.remove(); });
+    }
+    document.getElementById('preview-modal-title').textContent = name + ' — Preview';
+    document.getElementById('preview-iframe').src = '/api/templates/' + id + '/preview';
+    document.getElementById('preview-use-btn').onclick = () => {
+        selectTemplate(id);
+        modal.remove();
+    };
+};
 
 window.selectTemplate = function(id) {
     selectedTemplateId = id;
