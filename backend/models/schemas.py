@@ -63,6 +63,7 @@ class JDAnalysis(BaseModel):
     """Structured analysis of a Job Description."""
     job_title: str = Field(..., description="Target job title")
     company: Optional[str] = Field(None, description="Company name if mentioned")
+    minimum_years_of_experience: int = Field(0, description="Minimum years of experience required (0 if not specified)")
     required_skills: list[str] = Field(default_factory=list, description="Must-have skills")
     preferred_skills: list[str] = Field(default_factory=list, description="Nice-to-have skills")
     key_responsibilities: list[str] = Field(default_factory=list, description="Core job responsibilities")

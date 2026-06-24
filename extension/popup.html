@@ -385,30 +385,42 @@
         </div>
 
         <!-- Step 3: Generate (hidden initially) -->
+        <!-- Step 3: Generate or Match -->
         <div class="hidden-card" id="card-generate" style="display:none;opacity:0">
+            
+            <!-- NEW: Match Only Button -->
+            <button id="btn-match-only" style="width: 100%; padding: 10px; background: white; color: var(--slate-700); font-size: 11px; font-weight: 700; border: 1px solid var(--slate-300); border-radius: 10px; cursor: pointer; margin-bottom: 8px; font-family: 'DM Sans', sans-serif;">
+                Check Match Score
+            </button>
+
             <button id="btn-generate">
                 <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
                 </svg>
-                Generate Tailored Resume
+                Auto-Tailor Resume
             </button>
         </div>
-
+        
         <!-- Score display -->
-        <div id="score-display">
-            <div class="score-block old">
-                <div class="label">Original</div>
-                <div class="val"><span id="orig-score">0</span>%</div>
-            </div>
-            <div class="score-arrow">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                    <line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>
+        <div id="score-display" style="display: none; flex-direction: column; align-items: center; background: white; border: 1px solid var(--slate-200); border-radius: 10px; padding: 16px;">
+            <div style="font-size: 10px; font-weight: 700; color: var(--slate-500); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 12px;">ATS Match Score</div>
+            
+            <div style="position: relative; width: 80px; height: 80px;">
+                <svg width="80" height="80" viewBox="0 0 120 120" style="transform: rotate(-90deg);">
+                    <circle cx="60" cy="60" r="50" stroke="var(--slate-100)" stroke-width="8" fill="none"/>
+                    <circle id="score-circle" cx="60" cy="60" r="50" stroke="var(--green-600)" stroke-width="8" fill="none" stroke-dasharray="314" stroke-dashoffset="314" stroke-linecap="round" style="transition: stroke-dashoffset 1.5s ease-out;"/>
                 </svg>
-                <span class="delta" id="score-delta">+0%</span>
+                <div style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column;">
+                    <span id="opt-score" style="font-size: 24px; font-weight: 700; color: var(--slate-900); line-height: 1;">0</span>
+                </div>
             </div>
-            <div class="score-block new">
-                <div class="label">Tailored</div>
-                <div class="val"><span id="opt-score">0</span>%</div>
+
+            <div id="fit-level-badge" style="margin-top: 12px; font-size: 10px; font-weight: 700; padding: 4px 10px; border-radius: 99px; background: var(--green-50); color: var(--green-700);">
+                Calculating Fit...
+            </div>
+            
+            <div style="font-size: 9px; color: var(--slate-400); margin-top: 8px;">
+                Improved by <span id="score-delta" style="color: var(--green-600); font-weight: bold;">+0%</span> from original
             </div>
         </div>
 

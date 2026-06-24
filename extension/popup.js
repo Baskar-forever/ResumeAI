@@ -286,11 +286,39 @@ btnGenerate.addEventListener("click", async () => {
         const origScore = data.evaluation.original_score || 0;
         const optScore  = data.evaluation.real_score     || 0;
         const delta     = optScore - origScore;
+        const fitLevel  = data.evaluation.keyword_analysis.fit_level || "Unknown Fit";
 
-        document.getElementById("orig-score").textContent  = origScore;
+        // Update Text
         document.getElementById("opt-score").textContent   = optScore;
         document.getElementById("score-delta").textContent = `+${delta}%`;
-        document.getElementById("score-display").classList.add("show");
+        document.getElementById("fit-level-badge").textContent = fitLevel;
+        
+        // Show container
+        const scoreDisplay = document.getElementById("score-display");
+        scoreDisplay.style.display = "flex";
+
+        // Animate Circular Progress
+        // 314 is the circumference of r=50 circle (2 * PI * 50)
+        const circle = document.getElementById("score-circle");
+        const offset = 314 - (optScore / 100) * 314;
+        
+        // Small delay to ensure CSS transition triggers after display: flex
+        setTimeout(() => {
+            circle.style.strokeDashoffset = offset;
+        }, 50);
+
+        // Update badge colors based on fit
+        const badge = document.getElementById("fit-level-badge");
+        if (optScore >= 80) {
+            badge.style.background = "var(--green-50)"; badge.style.color = "var(--green-700)";
+            circle.style.stroke = "var(--green-600)";
+        } else if (optScore >= 60) {
+            badge.style.background = "#fef9c3"; badge.style.color = "#854d0e"; // Yellow
+            circle.style.stroke = "#eab308";
+        } else {
+            badge.style.background = "var(--red-50)"; badge.style.color = "var(--red-600)";
+            circle.style.stroke = "var(--red-500)";
+        }
 
         // Trigger download
         const cleanName = (globalResumeData.name || "Candidate")
@@ -313,6 +341,55 @@ btnGenerate.addEventListener("click", async () => {
                 <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
             </svg>
             Generate Tailored Resume`;
+    }
+});
+
+// --- Match Only Logic ---
+document.getElementById("btn-match-only").addEventListener("click", async () => {
+    const jdText = jdInput.value.trim();
+    if (!globalResumeData) return setStatus("Upload master resume first.", "error");
+    if (jdText.length < 50) return setStatus("Job description too short.", "error");
+    
+    setStatus("Analyzing Match...");
+    const btn = document.getElementById("btn-match-only");
+    btn.disabled = true;
+    btn.textContent = "Calculating...";
+    
+    try {
+        const response = await fetch(`${API_URL}/match`, {
+            method:  "POST",
+            headers: { "Content-Type": "application/json" },
+            body:    JSON.stringify({
+                resume_data:     globalResumeData,
+                job_description: jdText,
+                template_id:     "classic"
+            })
+        });
+        
+        const data = await response.json();
+        const score = data.evaluation.original_score || 0;
+        const fitLevel = data.evaluation.keyword_analysis.fit_level || "Calculated";
+        
+        // Populate the same score display UI
+        document.getElementById("orig-score").textContent = score;
+        document.getElementById("opt-score").textContent = score; // Set both to same for match-only
+        document.getElementById("score-delta").textContent = "Baseline";
+        document.getElementById("fit-level-badge").textContent = fitLevel;
+        
+        const scoreDisplay = document.getElementById("score-display");
+        scoreDisplay.style.display = "flex";
+        
+        setTimeout(() => {
+            document.getElementById("score-circle").style.strokeDashoffset = 314 - (score / 100) * 314;
+        }, 50);
+        
+        setStatus(`Baseline Match: ${score}%`, "success");
+        saveState();
+    } catch (err) {
+        setStatus("Error calculating match.", "error");
+    } finally {
+        btn.disabled = false;
+        btn.textContent = "Check Match Score";
     }
 });
 

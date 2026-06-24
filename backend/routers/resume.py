@@ -331,3 +331,22 @@ async def preview_resume(request: GenerateRequest):
     )
     response_data["html"] = html
     return response_data
+
+@router.post("/match")
+async def match_resume(request: GenerateRequest):
+    """Fast endpoint: Only calculates the match score without generating a PDF or rewriting."""
+    try:
+        # 1. Analyze the JD
+        jd_analysis = await ai_engine.analyze_job_description(request.job_description)
+        
+        # 2. Evaluate the Master Resume against the JD (Pass original_resume for both)
+        evaluation = evaluator.compute_resume_evaluation(
+            original_resume=request.resume_data,
+            optimized_resume=request.resume_data, # Use the same resume, no tailoring
+            jd_analysis=jd_analysis,
+            llm_score=0
+        )
+        
+        return {"evaluation": evaluation}
+    except Exception as e:
+        raise HTTPException(500, f"Match calculation failed: {str(e)}")

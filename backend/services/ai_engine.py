@@ -287,8 +287,13 @@ def _normalize_resume_payload(data: dict) -> dict:
 
 
 def _normalize_jd_analysis_payload(data: dict) -> dict:
+    min_yoe = data.get("minimum_years_of_experience", 0)
+    if not isinstance(min_yoe, int):
+        try: min_yoe = int(min_yoe)
+        except: min_yoe = 0
     return {
         "job_title":          _string_or_default(data.get("job_title"), "Target Role"),
+        "minimum_years_of_experience": min_yoe,
         "company":            _string_or_default(data.get("company")) or None,
         "required_skills":    _list_of_strings(data.get("required_skills")),
         "preferred_skills":   _list_of_strings(data.get("preferred_skills")),
@@ -403,6 +408,7 @@ Return a JSON object with EXACTLY these fields:
 {
     "job_title": "The job title",
     "company": "Company name if mentioned, null otherwise",
+    "minimum_years_of_experience": 3 ,
     "required_skills": ["Must-have skill 1", "Must-have skill 2"],
     "preferred_skills": ["Nice-to-have skill 1"],
     "key_responsibilities": ["Responsibility 1"],

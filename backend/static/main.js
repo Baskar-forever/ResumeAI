@@ -53,8 +53,8 @@ function switchView(targetViewId) {
 
 document.getElementById('nav-wizard').addEventListener('click', () => switchView('view-wizard-container'));
 document.getElementById('nav-applications').addEventListener('click', () => switchView('view-applications-container'));
-document.getElementById('nav-master').addEventListener('click', () => switchView('view-master-container'));
-
+// document.getElementById('nav-master').addEventListener('click', () => switchView('view-master-container'));
+document.getElementById('nav-match').addEventListener('click', () => switchView('view-match-container'));
 // --- Wizard Navigation ---
 function updateView() {
     stepViews.forEach((view, index) => {
@@ -274,8 +274,25 @@ btnNext3.addEventListener('click', async () => {
 // --- Step 4: Review ---
 function renderReviewData(data) {
     document.getElementById('review-score').textContent = data.evaluation.real_score;
+    document.getElementById('original-score').textContent = data.evaluation.original_score || 0;
     document.getElementById('summary-display').textContent = data.optimized_resume.profile_summary;
     
+    // 1. Populate Fit Level Badge
+    const fitBadge = document.getElementById('fit-level-display');
+    const fitLevel = data.evaluation.keyword_analysis.fit_level || "Calculated";
+    fitBadge.textContent = fitLevel;
+    fitBadge.classList.remove('hidden');
+    
+    // Style badge based on score
+    if(data.evaluation.real_score >= 80) {
+        fitBadge.className = "bg-green-50 text-green-700 px-3 py-1 rounded-full font-bold text-xs border border-green-100";
+    } else if(data.evaluation.real_score >= 60) {
+        fitBadge.className = "bg-yellow-50 text-yellow-700 px-3 py-1 rounded-full font-bold text-xs border border-yellow-100";
+    } else {
+        fitBadge.className = "bg-red-50 text-red-700 px-3 py-1 rounded-full font-bold text-xs border border-red-100";
+    }
+
+    // 2. Render Experience
     document.getElementById('experience-container').innerHTML = data.optimized_resume.experience.map(exp => `
         <div class="border-l-2 border-slate-200 pl-4 mb-4">
             <h5 class="font-semibold">${exp.job_title} <span class="text-sm font-normal text-slate-500">at ${exp.company}</span></h5>
@@ -283,18 +300,19 @@ function renderReviewData(data) {
         </div>
     `).join('');
 
-    document.getElementById('skills-matched-container').innerHTML = data.evaluation.keyword_analysis.matched_keywords.map(k => 
-        `<span class="bg-green-100 text-green-800 text-xs px-2 py-1 rounded">${k.keyword}</span>`
+    // 3. Render Matched Keywords (Extracting 'keyword' from the object)
+    const matched = data.evaluation.keyword_analysis.matched_keywords || [];
+    document.getElementById('skills-matched-container').innerHTML = matched.map(k => 
+        // Note: Backend returns objects like {keyword: "Python", type: "exact"}, so we use k.keyword
+        `<span class="bg-green-100 text-green-800 text-xs px-2 py-1 rounded border border-green-200 shadow-sm">${k.keyword || k}</span>`
     ).join('');
-
-    document.getElementById('original-score').textContent = data.evaluation.original_score || 0;
-    document.getElementById('review-score').textContent = data.evaluation.real_score;
         
-    const missing = data.evaluation.keyword_analysis.missing_keywords;
-    if(missing.length) {
+    // 4. Render Missing Keywords
+    const missing = data.evaluation.keyword_analysis.missing_keywords || [];
+    if(missing.length > 0) {
         document.getElementById('skills-missing-wrapper').classList.remove('hidden');
         document.getElementById('skills-missing-container').innerHTML = missing.map(k => 
-            `<span class="bg-slate-100 text-slate-600 text-xs px-2 py-1 rounded">${k}</span>`
+            `<span class="bg-slate-50 text-slate-500 text-xs px-2 py-1 rounded border border-slate-200 line-through">${k}</span>`
         ).join('');
     } else {
         document.getElementById('skills-missing-wrapper').classList.add('hidden');
@@ -375,6 +393,45 @@ function renderMasterResume() {
         document.getElementById('master-skills-display').textContent = globalResumeData.core_skills.slice(0, 8).join(', ');
     }
 }
+
+// --- Match Resume Page Logic ---
+document.getElementById('btn-run-match').addEventListener('click', async () => {
+    if (!globalResumeData) return alert("Please upload your Master Resume in the 'Tailored Resume' tab first!");
+    const jd = document.getElementById('match-jd-input').value.trim();
+    if (jd.length < 50) return alert("Job description is too short.");
+    
+    const btn = document.getElementById('btn-run-match');
+    btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 mr-2 animate-spin"></i> Calculating...`;
+    btn.disabled = true;
+    
+    try {
+        const res = await fetch('/api/resume/match', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ resume_data: globalResumeData, job_description: jd, template_id: "classic" })
+        });
+        const data = await res.json();
+        
+        document.getElementById('match-results-area').classList.remove('hidden');
+        
+        const score = data.evaluation.original_score;
+        document.getElementById('match-page-score-text').textContent = score;
+        
+        // Animate circle (314 is circumference)
+        setTimeout(() => {
+            document.getElementById('match-page-score-ring').style.strokeDashoffset = 314 - (score / 100) * 314;
+        }, 50);
+        
+        document.getElementById('match-page-badge').textContent = data.evaluation.keyword_analysis.fit_level;
+        
+    } catch(e) {
+        alert("Error calculating match.");
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = `<i data-lucide="scan" class="w-4 h-4 mr-2"></i> Calculate Match Score`;
+        lucide.createIcons();
+    }
+});
 
 // Initialize App
 updateView();

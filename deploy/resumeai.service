@@ -10,7 +10,7 @@ WorkingDirectory=/home/ubuntu/ResumeAI/backend
 Environment=PLAYWRIGHT_BROWSERS_PATH=/home/ubuntu/ResumeAI/backend/.playwright
 
 # CHANGED: ExecStart now uses gunicorn with 4 workers
-ExecStart=/home/ubuntu/ResumeAI/backend/venv/bin/gunicorn main:app -w 4 -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000 --timeout 120
+ExecStart=/home/ubuntu/ResumeAI/backend/venv/bin/gunicorn main:app -w 4 -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000 --timeout 320
 
 Restart=always
 RestartSec=5

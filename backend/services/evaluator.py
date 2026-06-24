@@ -15,7 +15,7 @@ import math
 import os
 import re
 from typing import Any
-
+import datetime
 from dotenv import load_dotenv
 from openai import AsyncAzureOpenAI
 
@@ -143,6 +143,7 @@ BASE_CONCEPT_MAP: dict[str, list[str]] = {
 # ===================================================================
 
 
+
 def _get_client() -> AsyncAzureOpenAI:
     global _client
     if _client is None:
@@ -216,6 +217,38 @@ def _semantic_similarity_details(text1: str, text2: str) -> dict[str, Any]:
             pass
     return {"score": _token_overlap_score(text1, text2), "method": "token_overlap_fallback"}
 
+
+
+
+def _calculate_candidate_yoe(experience_list) -> float:
+    """Safely estimates total years of experience from a list of ExperienceItems."""
+    total_months = 0
+    current_year = datetime.datetime.now().year
+    current_month = datetime.datetime.now().month
+
+    # Simple regex to find 4-digit years
+    year_pattern = re.compile(r'(19|20)\d{2}')
+
+    for exp in experience_list:
+        dates = f"{exp.start_date} {exp.end_date}".lower()
+        years_found = [int(y) for y in year_pattern.findall(dates)]
+        
+        # If we found at least one year (e.g., "2020 - Present")
+        if years_found:
+            # If "present" or "current" is in the text, use current year as end
+            if "present" in dates or "current" in dates or len(years_found) == 1:
+                start_year = int("20" + str(years_found[0]) if len(str(years_found[0]))==2 else years_found[0])
+                end_year = current_year
+            else:
+                start_year = int("20" + str(years_found[0]) if len(str(years_found[0]))==2 else years_found[0])
+                end_year = int("20" + str(years_found[-1]) if len(str(years_found[-1]))==2 else years_found[-1])
+            
+            # Rough estimate: end year - start year. Add 1 to include the current year.
+            job_years = max(0, end_year - start_year)
+            # If it's the same year, give them 0.5 years (6 months) as a fallback
+            total_months += (job_years * 12) if job_years > 0 else 6
+
+    return total_months / 12.0
 
 # ===================================================================
 # Concept map: merge base + LLM dynamic clusters
@@ -563,7 +596,6 @@ def check_hallucination(
 # ===================================================================
 
 
-# Replace your current compute_resume_evaluation with this:
 def compute_resume_evaluation(
     original_resume: ResumeData,
     optimized_resume: ResumeData,
@@ -571,19 +603,36 @@ def compute_resume_evaluation(
     llm_score: int,
 ) -> dict[str, Any]:
     
-    # Calculate score for the original resume
+    # Calculate Keyword score
     orig_kw = compute_hybrid_keyword_analysis(original_resume, jd_analysis)
-    
-    # Calculate score for the optimized resume
     opt_kw = compute_hybrid_keyword_analysis(optimized_resume, jd_analysis)
+    
+    # Calculate Experience Score
+    candidate_yoe = _calculate_candidate_yoe(optimized_resume.experience)
+    required_yoe = getattr(jd_analysis, 'minimum_years_of_experience', 0)
+    
+    # Math: If required is 0, give 100%. If they exceed required, give 100%. 
+    # Otherwise, calculate percentage.
+    if required_yoe <= 0:
+        yoe_score = 100
+    else:
+        yoe_score = int(min(100, (candidate_yoe / required_yoe) * 100))
+
+    # Blend the Keyword Score (80% weight) and the YoE Score (20% weight)
+    blended_real_score = int((opt_kw["score"] * 0.8) + (yoe_score * 0.2))
     
     hal = check_hallucination(original_resume, optimized_resume)
     
     return {
         "llm_score": llm_score,
-        "real_score": opt_kw["score"],
+        "real_score": blended_real_score,  # Now includes YoE!
         "original_score": orig_kw["score"], 
         "keyword_analysis": opt_kw,
+        "experience_analysis": {
+            "candidate_years": round(candidate_yoe, 1),
+            "required_years": required_yoe,
+            "yoe_score": yoe_score
+        },
         "hallucination": hal,
     }
 
