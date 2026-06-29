@@ -115,8 +115,9 @@
                     <div class="flex justify-between mb-2">
                         <span class="step-label text-xs font-medium text-slate-900" data-step="1">Upload</span>
                         <span class="step-label text-xs font-medium text-slate-400" data-step="2">Job Details</span>
-                        <span class="step-label text-xs font-medium text-slate-400" data-step="3">Template</span>
-                        <span class="step-label text-xs font-medium text-slate-400" data-step="4">Review</span>
+                        <span class="step-label text-xs font-medium text-slate-400" data-step="3">Questions</span>
+                        <span class="step-label text-xs font-medium text-slate-400" data-step="4">Template</span>
+                        <span class="step-label text-xs font-medium text-slate-400" data-step="5">Review</span>
                     </div>
                     <div class="h-2 bg-slate-100 rounded-full overflow-hidden">
                         <div id="progress-bar" class="h-full bg-slate-900 transition-all duration-500 ease-out"
@@ -184,13 +185,38 @@
                                 class="btn-back px-4 py-2 text-sm font-medium rounded-lg text-slate-600 hover:bg-slate-100">Back</button>
                             <button id="btn-next-2" disabled
                                 class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg bg-slate-900 text-white opacity-50 cursor-not-allowed">
-                                Analyze & Match <i data-lucide="sparkles" class="w-4 h-4 ml-2"></i>
+                                Continue <i data-lucide="sparkles" class="w-4 h-4 ml-2"></i>
                             </button>
                         </div>
                     </div>
 
-                    <!-- Locate Step 3 in ui.html and replace the grid section with this -->
-                    <div id="step-3" class="step-view hidden max-w-4xl mx-auto animate-fade-in-up">
+                    <div id="step-3" class="step-view hidden max-w-2xl mx-auto animate-fade-in-up">
+                        <div class="text-center mb-8">
+                            <h2 class="text-3xl font-bold text-slate-900 tracking-tight">Answer a few evidence checks</h2>
+                            <p class="text-slate-500 mt-2">These help us avoid inventing metrics or project proof.</p>
+                        </div>
+                        <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-4">
+                            <div id="clarifying-questions-step" class="space-y-3"></div>
+                            <div>
+                                <h3 class="text-sm font-semibold text-slate-900 mb-3">Map project links</h3>
+                                <div id="project-links-step" class="space-y-3"></div>
+                            </div>
+                            <div>
+                                <label for="user-context-input" class="block text-sm font-medium text-slate-700 mb-2">Optional answers, links, or notes</label>
+                                <textarea id="user-context-input" class="w-full h-40 p-4 border border-slate-200 rounded-lg outline-none resize-none text-slate-700 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500" placeholder="Paste GitHub links, deployment URLs, accuracy numbers, or any extra context you want the optimizer to use."></textarea>
+                            </div>
+                        </div>
+                        <div class="mt-8 flex justify-between">
+                            <button
+                                class="btn-back px-4 py-2 text-sm font-medium rounded-lg text-slate-600 hover:bg-slate-100">Back</button>
+                            <button id="btn-next-3"
+                                class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg bg-slate-900 text-white">
+                                Continue to Template <i data-lucide="chevron-right" class="w-4 h-4 ml-2"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="step-4" class="step-view hidden max-w-4xl mx-auto animate-fade-in-up">
                         <div class="text-center mb-6">
                             <h2 class="text-2xl font-bold text-slate-900">Choose a Template</h2>
                         </div>
@@ -203,14 +229,14 @@
                         <div class="mt-6 flex justify-between">
                             <button
                                 class="btn-back px-4 py-2 text-sm font-medium rounded-lg text-slate-600">Back</button>
-                            <button id="btn-next-3"
+                            <button id="btn-next-4"
                                 class="px-6 py-2 text-sm font-medium rounded-lg bg-slate-900 text-white">
                                 Generate Resume
                             </button>
                         </div>
                     </div>
 
-                    <div id="step-4"
+                    <div id="step-5"
                         class="step-view hidden max-w-6xl mx-auto animate-fade-in-up h-[calc(100vh-160px)] flex flex-col">
                         <div class="flex justify-between items-end mb-6 shrink-0">
                             <div>

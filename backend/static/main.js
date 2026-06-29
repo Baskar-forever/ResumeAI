@@ -29,7 +29,12 @@ const jdInput = document.getElementById('jd-input');
 const btnNext2 = document.getElementById('btn-next-2');
 const templateGrid = document.getElementById('template-grid');
 const btnNext3 = document.getElementById('btn-next-3');
+const btnNext4 = document.getElementById('btn-next-4');
+const clarifyingQuestionsStep = document.getElementById('clarifying-questions-step');
+const projectLinksStep = document.getElementById('project-links-step');
+const userContextInput = document.getElementById('user-context-input');
 const btnDownload = document.getElementById('btn-download');
+let projectLinkInputs = [];
 
 // --- Sidebar Routing ---
 function switchView(targetViewId) {
@@ -62,10 +67,10 @@ function updateView() {
         else view.classList.add('hidden');
     });
 
-    if(currentStep === 4) progressContainer.classList.add('hidden');
+    if(currentStep === 5) progressContainer.classList.add('hidden');
     else progressContainer.classList.remove('hidden');
 
-    progressBar.style.width = `${((currentStep - 1) / 3) * 100}%`;
+    progressBar.style.width = `${((currentStep - 1) / 4) * 100}%`;
     stepLabels.forEach((label) => {
         if (currentStep >= parseInt(label.getAttribute('data-step'))) {
             label.classList.add('text-slate-900');
@@ -149,9 +154,80 @@ jdInput.addEventListener('input', (e) => {
 
 btnNext2.addEventListener('click', () => {
     currentStep = 3;
-    renderTemplates();
-    updateView();
+    loadClarifyingQuestions();
 });
+
+async function loadClarifyingQuestions() {
+    loadingTitle.textContent = "Gathering Evidence Checks...";
+    loadingDesc.textContent = "Finding missing proof before tailoring.";
+    loadingOverlay.classList.remove('hidden');
+    loadingOverlay.classList.add('flex');
+
+    try {
+        const response = await fetch('/api/resume/questions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                resume_data: globalResumeData,
+                job_description: jdInput.value,
+                template_id: selectedTemplateId
+            })
+        });
+        if (!response.ok) throw new Error(await response.text());
+        const data = await response.json();
+        const questions = data.clarifying_questions || [];
+        if (clarifyingQuestionsStep) {
+            clarifyingQuestionsStep.innerHTML = questions.length
+                ? questions.map(q => `
+                    <div class="border border-amber-200 bg-amber-50 rounded-lg p-3 text-sm text-amber-900">${q}</div>
+                `).join('')
+                : '<p class="text-sm text-slate-500">No clarification questions were needed.</p>';
+        }
+        renderProjectLinkInputs();
+        updateView();
+    } catch (error) {
+        alert("Could not load clarification questions: " + error.message);
+    } finally {
+        loadingOverlay.classList.add('hidden');
+        loadingOverlay.classList.remove('flex');
+    }
+}
+
+function renderProjectLinkInputs() {
+    projectLinkInputs = [];
+    if (!projectLinksStep) return;
+
+    const projects = globalResumeData?.key_projects || [];
+    if (projects.length === 0) {
+        projectLinksStep.innerHTML = '<p class="text-sm text-slate-500">No projects were extracted from the resume.</p>';
+        return;
+    }
+
+    projectLinksStep.innerHTML = projects.map((proj, idx) => `
+        <div class="border border-slate-200 rounded-xl p-4 bg-slate-50">
+            <div class="flex items-start justify-between gap-3 mb-3">
+                <div>
+                    <p class="font-semibold text-slate-900">${proj.name}</p>
+                    <p class="text-xs text-slate-500">${proj.tech_stack || ''}</p>
+                </div>
+            </div>
+            <label class="block text-xs font-medium text-slate-600 mb-1" for="project-link-${idx}">Project link or deployed URL</label>
+            <input data-project-id="${proj.project_id || ''}" id="project-link-${idx}" type="url" value="${proj.link || ''}" placeholder="https://github.com/..." class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 bg-white" />
+        </div>
+    `).join('');
+}
+
+function collectProjectLinkMappings() {
+    const mappings = {};
+    const projects = globalResumeData?.key_projects || [];
+    projects.forEach((proj, idx) => {
+        const input = document.getElementById(`project-link-${idx}`);
+        const value = input ? input.value.trim() : '';
+        const key = proj.project_id || proj.name;
+        if (value && key) mappings[key] = value;
+    });
+    return mappings;
+}
 
 // --- Step 3: Device-Agnostic Template Rendering ---
 function renderTemplates() {
@@ -237,7 +313,13 @@ window.selectTemplate = function(id) {
     renderTemplates();
 };
 
-btnNext3.addEventListener('click', async () => {
+btnNext3.addEventListener('click', () => {
+    currentStep = 4;
+    renderTemplates();
+    updateView();
+});
+
+btnNext4.addEventListener('click', async () => {
     loadingTitle.textContent = "Analyzing & Generating...";
     loadingDesc.textContent = "Tailoring your experience to the JD and building the PDF.";
     loadingOverlay.classList.remove('hidden');
@@ -250,7 +332,9 @@ btnNext3.addEventListener('click', async () => {
             body: JSON.stringify({
                 resume_data: globalResumeData,
                 job_description: jdInput.value,
-                template_id: selectedTemplateId
+                template_id: selectedTemplateId,
+                user_context: userContextInput ? userContextInput.value : "",
+                project_link_mappings: collectProjectLinkMappings()
             })
         });
 
@@ -260,7 +344,7 @@ btnNext3.addEventListener('click', async () => {
         generatedPdfBase64 = data.pdf_base64;
         saveApplicationToHistory(data, generatedPdfBase64);
         
-        currentStep = 4;
+        currentStep = 5;
         renderReviewData(data);
         updateView();
     } catch (error) {
@@ -317,6 +401,7 @@ function renderReviewData(data) {
     } else {
         document.getElementById('skills-missing-wrapper').classList.add('hidden');
     }
+
 }
 
 // --- Download & History Logic ---

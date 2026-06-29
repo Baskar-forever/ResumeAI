@@ -209,7 +209,7 @@
     {% if key_projects %}<div class="section">
         <div class="section-title">Key Projects</div>{% for proj in key_projects %}<div class="item">
             <div class="item-head"><span class="title">{{ proj.name }}</span>{% if proj.tech_stack %}<span class="tech">
-                    | {{ proj.tech_stack }}</span>{% endif %}</div>{% if proj.description %}<div class="project-desc">{{
+                    | {{ proj.tech_stack }}</span>{% endif %}</div>{% if proj.link %}<div class="project-desc"><a href="{{ proj.link }}">{{ proj.link }}</a></div>{% endif %}{% if proj.description %}<div class="project-desc">{{
                 proj.description }}</div>{% endif %}{% if proj.bullets %}<ul class="bullets">{% for bullet in
                 proj.bullets %}<li>{{ bullet }}</li>{% endfor %}</ul>{% endif %}
         </div>{% endfor %}

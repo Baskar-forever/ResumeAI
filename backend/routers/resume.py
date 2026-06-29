@@ -62,6 +62,7 @@ def _build_generation_response(
         "llm_score": evaluation["llm_score"],
         "real_score": evaluation["real_score"],
         "suggestions": suggestions,
+        "clarifying_questions": optimized.clarifying_questions,
         "evaluation": evaluation,
         "changes": changes,
         "optimized_resume": optimized.resume.model_dump(),
@@ -71,6 +72,43 @@ def _build_generation_response(
         response["pdf_base64"] = base64.b64encode(pdf_bytes).decode("utf-8")
 
     return response
+
+
+def _apply_project_links(resume_data, project_link_mappings: dict[str, str] | None):
+    return ai_engine._apply_project_link_mappings(resume_data, project_link_mappings)
+
+
+def _sync_project_links(original_resume, optimized_resume, project_link_mappings: dict[str, str] | None):
+    if not project_link_mappings:
+        return optimized_resume
+
+    synced = optimized_resume.model_copy(deep=True)
+    normalized = {k.strip().lower(): v.strip() for k, v in project_link_mappings.items() if isinstance(k, str) and isinstance(v, str) and v.strip()}
+    original_links = { (proj.project_id or proj.name).strip().lower(): proj.link for proj in original_resume.key_projects if proj.link }
+
+    for project in synced.key_projects:
+        key = (project.project_id or project.name).strip().lower()
+        if key in normalized:
+            project.link = normalized[key]
+        elif key in original_links and original_links[key]:
+            project.link = original_links[key]
+    return synced
+
+
+@router.post("/questions")
+async def resume_questions(request: GenerateRequest):
+    """
+    Return clarifying questions before resume generation.
+    This lets the UI collect evidence before the optimizer rewrites bullets.
+    """
+    try:
+        questions = await ai_engine.build_clarifying_questions_for_job(
+            request.resume_data,
+            request.job_description,
+        )
+        return {"clarifying_questions": questions}
+    except Exception as e:
+        raise HTTPException(500, f"Question generation failed: {str(e)}")
 
 
 @router.post("/upload", response_model=UploadResponse)
@@ -126,19 +164,23 @@ async def generate_resume(request: GenerateRequest):
     except Exception as e:
         raise HTTPException(500, f"JD analysis failed: {str(e)}")
 
+    resume_with_links = _apply_project_links(request.resume_data, request.project_link_mappings)
+
     # Step 2: Optimize resume content
     # We use request.resume_data which is already available from the upload step
     try:
         optimized = await ai_engine.optimize_resume(
-            request.resume_data, 
+            resume_with_links, 
             jd_analysis, 
-            request.job_description
+            request.job_description,
+            request.user_context,
         )
     except Exception as e:
         raise HTTPException(500, f"Resume optimization failed: {str(e)}")
 
     # Step 3: Render HTML template
     try:
+        optimized.resume = _sync_project_links(resume_with_links, optimized.resume, request.project_link_mappings)
         if request.template_id == "custom" and request.custom_html:
             html = template_engine.render_custom_template(
                 request.custom_html, optimized.resume
@@ -158,7 +200,7 @@ async def generate_resume(request: GenerateRequest):
 
     # Step 5: Build and return the final response
     return _build_generation_response(
-        request.resume_data,
+        resume_with_links,
         optimized,
         jd_analysis,
         request.job_description,
@@ -183,6 +225,7 @@ async def generate_resume_stream(request: GenerateRequest):
                 },
             )
             jd_analysis = await ai_engine.analyze_job_description(request.job_description)
+            resume_with_links = _apply_project_links(request.resume_data, request.project_link_mappings)
 
             yield _sse_event(
                 "status",
@@ -193,8 +236,9 @@ async def generate_resume_stream(request: GenerateRequest):
                 },
             )
             optimized = await ai_engine.optimize_resume(
-                request.resume_data, jd_analysis, request.job_description
+                resume_with_links, jd_analysis, request.job_description, request.user_context
             )
+            optimized.resume = _sync_project_links(resume_with_links, optimized.resume, request.project_link_mappings)
 
             yield _sse_event(
                 "status",
@@ -224,7 +268,7 @@ async def generate_resume_stream(request: GenerateRequest):
             pdf_bytes = await pdf_generator.generate_pdf(html)
 
             response_data = _build_generation_response(
-                request.resume_data,
+                resume_with_links,
                 optimized,
                 jd_analysis,
                 request.job_description,
@@ -304,14 +348,16 @@ async def preview_resume(request: GenerateRequest):
     # Analyze & optimize
     try:
         jd_analysis = await ai_engine.analyze_job_description(request.job_description)
+        resume_with_links = _apply_project_links(request.resume_data, request.project_link_mappings)
         optimized = await ai_engine.optimize_resume(
-            request.resume_data, jd_analysis, request.job_description
+            resume_with_links, jd_analysis, request.job_description, request.user_context
         )
     except Exception as e:
         raise HTTPException(500, f"Optimization failed: {str(e)}")
 
     # Render HTML
     try:
+        optimized.resume = _sync_project_links(resume_with_links, optimized.resume, request.project_link_mappings)
         if request.template_id == "custom" and request.custom_html:
             html = template_engine.render_custom_template(
                 request.custom_html, optimized.resume
@@ -324,7 +370,7 @@ async def preview_resume(request: GenerateRequest):
         raise HTTPException(500, f"Template rendering failed: {str(e)}")
 
     response_data = _build_generation_response(
-        request.resume_data,
+        resume_with_links,
         optimized,
         jd_analysis,
         request.job_description,

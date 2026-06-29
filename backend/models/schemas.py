@@ -19,6 +19,7 @@ class ExperienceItem(BaseModel):
 
 class ProjectItem(BaseModel):
     """A single project entry."""
+    project_id: Optional[str] = Field(None, description="Stable internal project identifier")
     name: str = Field(..., description="Project name")
     tech_stack: Optional[str] = Field(None, description="Technologies used")
     description: str = Field(..., description="Brief project description")
@@ -82,6 +83,7 @@ class OptimizedResult(BaseModel):
     matched_keywords: list[str] = Field(default_factory=list, description="Keywords found in resume")
     missing_keywords: list[str] = Field(default_factory=list, description="Keywords missing from resume")
     suggestions: list[str] = Field(default_factory=list, description="Additional improvement suggestions")
+    clarifying_questions: list[str] = Field(default_factory=list, description="Questions needed to avoid inventing missing facts")
     diff_explanation: str = Field("", description="Explanation of improvements made")
 
 
@@ -154,6 +156,8 @@ class GenerateRequest(BaseModel):
     job_description: str
     template_id: str = Field("classic", description="Template ID: classic, modern, developer, or custom")
     custom_html: Optional[str] = Field(None, description="Custom HTML template from AI cloner")
+    user_context: Optional[str] = Field(None, description="User-provided clarifications, links, or evidence for optimization")
+    project_link_mappings: dict[str, str] = Field(default_factory=dict, description="Map project name to URL")
 
 
 class PreviewResponse(BaseModel):
@@ -163,6 +167,7 @@ class PreviewResponse(BaseModel):
     llm_score: int = Field(..., ge=0, le=100)
     real_score: int = Field(..., ge=0, le=100)
     suggestions: list[str] = Field(default_factory=list)
+    clarifying_questions: list[str] = Field(default_factory=list)
     evaluation: EvaluationBreakdown
     changes: ChangeSummary
     optimized_resume: ResumeData

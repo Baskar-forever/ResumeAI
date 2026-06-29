@@ -14,10 +14,14 @@ Maintenance mode:
 import json
 import os
 import hashlib
+import re
 from collections import OrderedDict
 from openai import AsyncAzureOpenAI, RateLimitError, APIStatusError
 from dotenv import load_dotenv
 from models.schemas import ResumeData, JDAnalysis, OptimizedResult
+from typing import Optional
+import httpx
+
 
 load_dotenv()
 
@@ -49,7 +53,7 @@ def _get_azure_client() -> AsyncAzureOpenAI:
 # Mistral exposes an OpenAI-compatible /v1/chat/completions endpoint.
 # pip install mistralai   OR just use httpx directly — we use httpx here
 # so you don't need an extra package.
-import httpx
+
 
 MISTRAL_API_KEY  = os.getenv("MISTRAL_API_KEY", "")
 MISTRAL_MODEL    = os.getenv("MISTRAL_MODEL", "mistral-small-latest")
@@ -70,7 +74,9 @@ _mistral_available: bool = bool(MISTRAL_API_KEY)
 AI_PROVIDER: str = os.getenv("AI_PROVIDER", "azure_fallback").lower()
 
 
-async def _call_mistral(system_prompt: str, user_prompt: str) -> str:
+
+# ── Updated Mistral Caller ──────────────────────────────────────────────────
+async def _call_mistral(system_prompt: str, user_prompt: str, temperature: Optional[float] = 0.1) -> str:
     """Call Mistral API using its OpenAI-compatible endpoint."""
     if not MISTRAL_API_KEY:
         raise RuntimeError("Mistral API key not configured.")
@@ -84,6 +90,11 @@ async def _call_mistral(system_prompt: str, user_prompt: str) -> str:
         "max_tokens": 4096,
         "response_format": {"type": "json_object"},
     }
+    
+    # Dynamically inject temperature if provided
+    if temperature is not None:
+        payload["temperature"] = temperature
+
     headers = {
         "Authorization": f"Bearer {MISTRAL_API_KEY}",
         "Content-Type": "application/json",
@@ -94,14 +105,10 @@ async def _call_mistral(system_prompt: str, user_prompt: str) -> str:
         return resp.json()["choices"][0]["message"]["content"]
 
 
-# ── Unified LLM caller with fallback ─────────────────────────────────────────
-async def _call_llm(system_prompt: str, user_prompt: str, temperature: float | None = None) -> str:
+# ── Updated Unified LLM Caller ───────────────────────────────────────────────
+async def _call_llm(system_prompt: str, user_prompt: str, temperature: Optional[float] = 0.1) -> str:
     """
     Unified LLM caller — behaviour is controlled by AI_PROVIDER in .env:
-
-      "mistral"        → Mistral only (use while Azure quota is zero)
-      "azure"          → Azure only, raises immediately on any failure
-      "azure_fallback" → Azure first, Mistral on quota/error (default)
     """
     provider = AI_PROVIDER
 
@@ -112,7 +119,8 @@ async def _call_llm(system_prompt: str, user_prompt: str, temperature: float | N
                 "AI_PROVIDER=mistral but MISTRAL_API_KEY is not set in .env."
             )
         print("[AI Engine] Mode: Mistral-only")
-        return await _call_mistral(system_prompt, user_prompt)
+        # FIX: Pass temperature here
+        return await _call_mistral(system_prompt, user_prompt, temperature=temperature)
 
     # ── Azure-only mode ───────────────────────────────────────────────────────
     if provider == "azure":
@@ -161,7 +169,8 @@ async def _call_llm(system_prompt: str, user_prompt: str, temperature: float | N
             "Add it to .env or set AI_PROVIDER=mistral."
         )
     try:
-        result = await _call_mistral(system_prompt, user_prompt)
+        # FIX: Pass temperature here for fallback tracking
+        result = await _call_mistral(system_prompt, user_prompt, temperature=temperature)
         print("[AI Engine] Mistral fallback succeeded.")
         return result
     except Exception as mistral_err:
@@ -201,6 +210,11 @@ def _list_of_strings(value) -> list[str]:
     if not isinstance(value, list):
         return []
     return [item.strip() for item in value if isinstance(item, str) and item.strip()]
+
+
+def _slugify(text: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    return slug or "project"
 
 
 def _load_llm_json(result_json: str) -> dict:
@@ -247,8 +261,10 @@ def _normalize_resume_payload(data: dict) -> dict:
     for item in data.get("key_projects") or []:
         if not isinstance(item, dict):
             continue
+        project_name = _string_or_default(item.get("name"), "Untitled Project")
         key_projects.append({
-            "name":        _string_or_default(item.get("name"),  "Untitled Project"),
+            "project_id":   _string_or_default(item.get("project_id")) or _slugify(project_name),
+            "name":        project_name,
             "tech_stack":  _string_or_default(item.get("tech_stack")) or None,
             "description": _string_or_default(item.get("description")),
             "bullets":     _list_of_strings(item.get("bullets")),
@@ -322,8 +338,100 @@ def _normalize_optimized_result_payload(data: dict) -> dict:
         "matched_keywords": _list_of_strings(data.get("matched_keywords")),
         "missing_keywords": _list_of_strings(data.get("missing_keywords")),
         "suggestions":      _list_of_strings(data.get("suggestions")),
+        "clarifying_questions": _list_of_strings(data.get("clarifying_questions")),
         "diff_explanation": _string_or_default(data.get("diff_explanation"), ""),
     }
+
+
+def _build_clarifying_questions(
+    resume_data: ResumeData,
+    jd_analysis: JDAnalysis,
+    user_context: str | None = None,
+) -> list[str]:
+    questions: list[str] = []
+    context_text = (user_context or "").lower()
+    has_link_context = any(token in context_text for token in ("http://", "https://", "github", "gitlab", "bitbucket", "portfolio", "deploy", "deployed", "live demo", "demo"))
+    has_metric_context = any(token in context_text for token in ("%", "accuracy", "latency", "throughput", "users", "requests", "sales", "revenue", "reduction", "improvement"))
+
+    project_links = [p.link for p in resume_data.key_projects if p.link]
+    has_project_evidence = any(
+        "github" in (p.link or "").lower() or "gitlab" in (p.link or "").lower()
+        for p in resume_data.key_projects
+    )
+    if resume_data.key_projects and not project_links and not has_link_context:
+        questions.append(
+            "I see projects in your resume. Do you have a deployed link, GitHub repository, or portfolio URL for any of them?"
+        )
+    elif resume_data.key_projects and not has_project_evidence and not has_link_context:
+        questions.append(
+            "I see projects in your resume. Can you share the GitHub or deployed link for any project so we can reference real evidence?"
+        )
+
+    numeric_claims_present = any(
+        any(ch.isdigit() for ch in bullet)
+        for exp in resume_data.experience
+        for bullet in exp.bullets
+    ) or any(
+        any(ch.isdigit() for ch in bullet)
+        for proj in resume_data.key_projects
+        for bullet in proj.bullets
+    )
+    if not numeric_claims_present and not has_metric_context:
+        questions.append(
+            "Your resume does not show measurable results. What actual numbers, percentages, or timelines can we safely use for your strongest achievements?"
+        )
+
+    if jd_analysis.minimum_years_of_experience and not resume_data.experience:
+        questions.append(
+            "The job asks for experience details, but I do not see work history. Should we keep the resume conservative or add project-based evidence only?"
+        )
+
+    return questions[:3]
+
+
+def _apply_project_link_mappings(resume_data: ResumeData, mappings: dict[str, str] | None) -> ResumeData:
+    if not mappings:
+        return resume_data
+    updated = resume_data.model_copy(deep=True)
+    norm_mappings = {k.strip().lower(): v.strip() for k, v in mappings.items() if isinstance(k, str) and isinstance(v, str) and v.strip()}
+    for project in updated.key_projects:
+        key = (project.project_id or project.name).strip().lower()
+        mapped = norm_mappings.get(key)
+        if mapped:
+            project.link = mapped
+    return updated
+
+
+def _experience_key(item) -> tuple[str, str, str, str]:
+    return (
+        (item.job_title or "").strip().lower(),
+        (item.company or "").strip().lower(),
+        (item.start_date or "").strip().lower(),
+        (item.end_date or "").strip().lower(),
+    )
+
+
+def _merge_original_experience_bullets(original: ResumeData, optimized: ResumeData) -> ResumeData:
+    """
+    Preserve original experience bullets when the optimizer omits them.
+    This keeps the tailored resume structurally faithful to the source resume.
+    """
+    if not original.experience:
+        return optimized
+
+    merged = optimized.model_copy(deep=True)
+    original_by_key = {_experience_key(exp): exp for exp in original.experience}
+
+    if not merged.experience:
+        merged.experience = [exp.model_copy(deep=True) for exp in original.experience]
+        return merged
+
+    for idx, exp in enumerate(merged.experience):
+        source = original_by_key.get(_experience_key(exp))
+        if source and not exp.bullets:
+            merged.experience[idx].bullets = list(source.bullets)
+
+    return merged
 
 
 # ── Public API ────────────────────────────────────────────────────────────────
@@ -440,21 +548,32 @@ Rules:
     return JDAnalysis(**data)
 
 
+async def build_clarifying_questions_for_job(resume_data: ResumeData, job_description: str) -> list[str]:
+    jd_analysis = await analyze_job_description(job_description)
+    return _build_clarifying_questions(resume_data, jd_analysis)
+
+
 async def optimize_resume(
     resume_data: ResumeData,
     jd_analysis: JDAnalysis,
     job_description: str,
+    user_context: str | None = None,
 ) -> OptimizedResult:
     system_prompt = """You are an expert resume optimizer. Tailor a resume to perfectly match a specific job description.
 
 Rules:
-- REWRITE bullet points to highlight JD-relevant experiences
+- Rewrite bullet points using STAR thinking: Situation, Task, Action, Result
+- Keep bullets concise; if a true Result is not supported by the resume or user context, omit it rather than inventing one
+- Never remove an experience bullet unless you replace it with another truthful bullet for the same role
+- If you cannot improve a role safely, preserve the original bullets exactly
 - Use ACTION VERBS (Led, Developed, Implemented, Optimized)
-- QUANTIFY achievements (%, $, numbers)
 - INCORPORATE JD keywords naturally
 - REORDER core_skills to front-load JD-relevant skills
 - ADAPT profile_summary for this role
+- Preserve any provided project links and do not drop them from key_projects
 - Do NOT fabricate experience or skills
+- Do NOT invent numbers, percentages, conversion rates, accuracy values, deployment claims, GitHub links, or business impact unless they already appear in the resume or are explicitly provided by the user
+- If a bullet would be stronger with a metric, ask for clarification instead of making up a number
 - Keep all factual info (dates, company names) UNCHANGED
 
 Return JSON:
@@ -464,6 +583,7 @@ Return JSON:
     "matched_keywords": ["keyword1", "keyword2"],
     "missing_keywords": ["keyword3"],
     "suggestions": ["Consider adding X certification"],
+    "clarifying_questions": ["Do you have a GitHub link for Project X?", "What is the actual accuracy of Model Y?"],
     "diff_explanation": "Explain in 2-3 lines what improvements were made and why."
 }
 
@@ -471,6 +591,7 @@ Output ONLY valid JSON."""
 
     resume_json      = resume_data.model_dump_json()
     jd_analysis_json = jd_analysis.model_dump_json()
+    user_context_text = user_context.strip() if isinstance(user_context, str) else ""
 
     user_prompt = f"""Resume Data:
 {resume_json}
@@ -481,8 +602,15 @@ Job Description Analysis:
 Raw Job Description:
 {job_description}
 
+User Clarifications / Evidence:
+{user_context_text or "None provided"}
+
 Optimize this resume for the job."""
 
     result_json = await _call_llm(system_prompt, user_prompt)
     data = _normalize_optimized_result_payload(_load_llm_json(result_json))
-    return OptimizedResult(**data)
+    if not data["clarifying_questions"]:
+        data["clarifying_questions"] = _build_clarifying_questions(resume_data, jd_analysis, user_context)
+    optimized = OptimizedResult(**data)
+    optimized.resume = _merge_original_experience_bullets(resume_data, optimized.resume)
+    return optimized
