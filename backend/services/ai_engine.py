@@ -18,9 +18,10 @@ import re
 from collections import OrderedDict
 from openai import AsyncAzureOpenAI, RateLimitError, APIStatusError
 from dotenv import load_dotenv
-from models.schemas import ResumeData, JDAnalysis, OptimizedResult
+from backend.models.schemas import ResumeData, JDAnalysis, OptimizedResult
 from typing import Optional
 import httpx
+from backend.services.observability import get_logger, log_event, set_llm_metadata
 
 
 load_dotenv()
@@ -72,6 +73,7 @@ _mistral_available: bool = bool(MISTRAL_API_KEY)
 #   AI_PROVIDER=azure_fallback   ← use this normally for resilience
 #   AI_PROVIDER=azure            ← use this if you want Azure-only strict mode
 AI_PROVIDER: str = os.getenv("AI_PROVIDER", "azure_fallback").lower()
+PROMPT_VERSION = os.getenv("PROMPT_VERSION", "2026-06-30.1")
 
 
 
@@ -111,6 +113,7 @@ async def _call_llm(system_prompt: str, user_prompt: str, temperature: Optional[
     Unified LLM caller — behaviour is controlled by AI_PROVIDER in .env:
     """
     provider = AI_PROVIDER
+    logger = get_logger("resumeai.ai")
 
     # ── Mistral-only mode ────────────────────────────────────────────────────
     if provider == "mistral":
@@ -118,13 +121,30 @@ async def _call_llm(system_prompt: str, user_prompt: str, temperature: Optional[
             raise RuntimeError(
                 "AI_PROVIDER=mistral but MISTRAL_API_KEY is not set in .env."
             )
-        print("[AI Engine] Mode: Mistral-only")
+        log_event(
+            logger,
+            "llm_call_started",
+            provider="mistral",
+            model=MISTRAL_MODEL,
+            prompt_version=PROMPT_VERSION,
+            temperature=temperature,
+        )
         # FIX: Pass temperature here
-        return await _call_mistral(system_prompt, user_prompt, temperature=temperature)
+        result = await _call_mistral(system_prompt, user_prompt, temperature=temperature)
+        set_llm_metadata("mistral", MISTRAL_MODEL)
+        log_event(logger, "llm_call_succeeded", provider="mistral", model=MISTRAL_MODEL, prompt_version=PROMPT_VERSION)
+        return result
 
     # ── Azure-only mode ───────────────────────────────────────────────────────
     if provider == "azure":
-        print("[AI Engine] Mode: Azure-only")
+        log_event(
+            logger,
+            "llm_call_started",
+            provider="azure",
+            model=AZURE_DEPLOYMENT,
+            prompt_version=PROMPT_VERSION,
+            temperature=temperature,
+        )
         client = _get_azure_client()
         request_args = {
             "model": AZURE_DEPLOYMENT,
@@ -138,10 +158,20 @@ async def _call_llm(system_prompt: str, user_prompt: str, temperature: Optional[
         if temperature is not None:
             request_args["temperature"] = temperature
         response = await client.chat.completions.create(**request_args)
+        set_llm_metadata("azure", AZURE_DEPLOYMENT)
+        log_event(logger, "llm_call_succeeded", provider="azure", model=AZURE_DEPLOYMENT, prompt_version=PROMPT_VERSION)
         return response.choices[0].message.content
 
     # ── Azure-with-Mistral-fallback mode (default) ────────────────────────────
-    print("[AI Engine] Mode: Azure → Mistral fallback")
+    log_event(
+        logger,
+        "llm_call_started",
+        provider="azure",
+        model=AZURE_DEPLOYMENT,
+        prompt_version=PROMPT_VERSION,
+        temperature=temperature,
+        fallback_enabled=True,
+    )
     try:
         client = _get_azure_client()
         request_args = {
@@ -156,12 +186,28 @@ async def _call_llm(system_prompt: str, user_prompt: str, temperature: Optional[
         if temperature is not None:
             request_args["temperature"] = temperature
         response = await client.chat.completions.create(**request_args)
+        set_llm_metadata("azure", AZURE_DEPLOYMENT)
+        log_event(logger, "llm_call_succeeded", provider="azure", model=AZURE_DEPLOYMENT, prompt_version=PROMPT_VERSION)
         return response.choices[0].message.content
 
     except (RateLimitError, APIStatusError) as azure_err:
-        print(f"[AI Engine] Azure failed ({azure_err}), switching to Mistral…")
+        log_event(
+            logger,
+            "llm_provider_failed",
+            provider="azure",
+            model=AZURE_DEPLOYMENT,
+            prompt_version=PROMPT_VERSION,
+            error_type=azure_err.__class__.__name__,
+        )
     except Exception as azure_err:
-        print(f"[AI Engine] Azure unexpected error ({azure_err}), switching to Mistral…")
+        log_event(
+            logger,
+            "llm_provider_failed",
+            provider="azure",
+            model=AZURE_DEPLOYMENT,
+            prompt_version=PROMPT_VERSION,
+            error_type=azure_err.__class__.__name__,
+        )
 
     if not _mistral_available:
         raise RuntimeError(
@@ -171,9 +217,18 @@ async def _call_llm(system_prompt: str, user_prompt: str, temperature: Optional[
     try:
         # FIX: Pass temperature here for fallback tracking
         result = await _call_mistral(system_prompt, user_prompt, temperature=temperature)
-        print("[AI Engine] Mistral fallback succeeded.")
+        set_llm_metadata("mistral", MISTRAL_MODEL)
+        log_event(logger, "llm_call_succeeded", provider="mistral", model=MISTRAL_MODEL, prompt_version=PROMPT_VERSION, fallback_from="azure")
         return result
     except Exception as mistral_err:
+        log_event(
+            logger,
+            "llm_provider_failed",
+            provider="mistral",
+            model=MISTRAL_MODEL,
+            prompt_version=PROMPT_VERSION,
+            error_type=mistral_err.__class__.__name__,
+        )
         raise RuntimeError(
             f"Both providers failed. Last Mistral error: {mistral_err}"
         )

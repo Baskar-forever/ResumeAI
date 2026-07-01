@@ -6,10 +6,12 @@ Handles resume upload, optimization, and PDF generation.
 import base64
 import json
 import asyncio
+from time import perf_counter
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from fastapi.responses import StreamingResponse
-from models.schemas import GenerateRequest, UploadResponse, GenerateResponse, PreviewResponse
-from services import pdf_extractor, ai_engine, template_engine, pdf_generator, ai_cloner, evaluator
+from backend.models.schemas import GenerateRequest, UploadResponse, GenerateResponse, PreviewResponse
+from backend.services import pdf_extractor, ai_engine, template_engine, pdf_generator, ai_cloner, evaluator
+from backend.services.observability import get_logger, log_event, categorize_error, get_request_id, get_llm_metadata
 
 router = APIRouter(prefix="/api/resume", tags=["resume"])
 
@@ -29,6 +31,18 @@ def _merge_unique_strings(*groups: list[str]) -> list[str]:
             seen.add(normalized)
             merged.append(value.strip())
     return merged
+
+
+def _estimate_tokens(text: str) -> int:
+    return max(0, len(text.split()))
+
+
+def _stage_ms(start: float) -> int:
+    return int((perf_counter() - start) * 1000)
+
+
+def _log_stage(logger, event: str, **fields):
+    log_event(logger, event, request_id=get_request_id(), **fields)
 
 
 def _build_generation_response(
@@ -124,6 +138,7 @@ async def upload_resume(
         raise HTTPException(400, "Please upload a PDF file or paste resume text.")
 
     raw_text = ""
+    logger = get_logger("resumeai.resume")
     
     if file:
         if not file.filename.lower().endswith(".pdf"):
@@ -134,8 +149,26 @@ async def upload_resume(
             raise HTTPException(400, "File too large. Maximum 5MB.")
         
         try:
+            extraction_start = perf_counter()
             raw_text = await pdf_extractor.extract_text_from_pdf(pdf_bytes)
+            _log_stage(
+                logger,
+                "resume_upload_completed",
+                endpoint="/api/resume/upload",
+                file_name=file.filename,
+                content_type="pdf",
+                input_bytes=len(pdf_bytes),
+                extraction_time_ms=_stage_ms(extraction_start),
+                resume_tokens=_estimate_tokens(raw_text),
+            )
         except ValueError as e:
+            _log_stage(
+                logger,
+                "resume_upload_failed",
+                endpoint="/api/resume/upload",
+                file_name=file.filename,
+                error_type=categorize_error(e),
+            )
             raise HTTPException(422, str(e))
     else:
         raw_text = text.strip()
@@ -144,8 +177,22 @@ async def upload_resume(
 
     # Use AI to parse into structured format
     try:
+        parse_start = perf_counter()
         resume_data = await ai_engine.extract_resume_data(raw_text)
+        _log_stage(
+            logger,
+            "resume_parse_completed",
+            endpoint="/api/resume/upload",
+            resume_tokens=_estimate_tokens(raw_text),
+            parse_time_ms=_stage_ms(parse_start),
+        )
     except Exception as e:
+        _log_stage(
+            logger,
+            "resume_parse_failed",
+            endpoint="/api/resume/upload",
+            error_type=categorize_error(e),
+        )
         raise HTTPException(500, f"AI extraction failed: {str(e)}")
 
     return UploadResponse(resume_data=resume_data, raw_text=raw_text)
@@ -157,11 +204,29 @@ async def generate_resume(request: GenerateRequest):
     The main pipeline: optimize resume for JD, inject into template, generate PDF.
     This version is optimized for stability and correct data handling.
     """
-    
+    logger = get_logger("resumeai.resume")
+    jd_tokens = _estimate_tokens(request.job_description)
+    resume_tokens = _estimate_tokens(request.resume_data.model_dump_json())
+
     # Step 1: Analyze the job description
     try:
+        jd_start = perf_counter()
         jd_analysis = await ai_engine.analyze_job_description(request.job_description)
+        _log_stage(
+            logger,
+            "jd_analysis_completed",
+            endpoint="/api/resume/generate",
+            jd_tokens=jd_tokens,
+            jd_time_ms=_stage_ms(jd_start),
+        )
     except Exception as e:
+        _log_stage(
+            logger,
+            "jd_analysis_failed",
+            endpoint="/api/resume/generate",
+            jd_tokens=jd_tokens,
+            error_type=categorize_error(e),
+        )
         raise HTTPException(500, f"JD analysis failed: {str(e)}")
 
     resume_with_links = _apply_project_links(request.resume_data, request.project_link_mappings)
@@ -169,17 +234,37 @@ async def generate_resume(request: GenerateRequest):
     # Step 2: Optimize resume content
     # We use request.resume_data which is already available from the upload step
     try:
+        optimize_start = perf_counter()
         optimized = await ai_engine.optimize_resume(
             resume_with_links, 
             jd_analysis, 
             request.job_description,
             request.user_context,
         )
+        _log_stage(
+            logger,
+            "resume_optimization_completed",
+            endpoint="/api/resume/generate",
+            **get_llm_metadata(),
+            prompt_version=ai_engine.PROMPT_VERSION,
+            resume_tokens=resume_tokens,
+            jd_tokens=jd_tokens,
+            generation_time_ms=_stage_ms(optimize_start),
+        )
     except Exception as e:
+        _log_stage(
+            logger,
+            "resume_optimization_failed",
+            endpoint="/api/resume/generate",
+            provider=ai_engine.AI_PROVIDER,
+            prompt_version=ai_engine.PROMPT_VERSION,
+            error_type=categorize_error(e),
+        )
         raise HTTPException(500, f"Resume optimization failed: {str(e)}")
 
     # Step 3: Render HTML template
     try:
+        render_start = perf_counter()
         optimized.resume = _sync_project_links(resume_with_links, optimized.resume, request.project_link_mappings)
         if request.template_id == "custom" and request.custom_html:
             html = template_engine.render_custom_template(
@@ -189,13 +274,41 @@ async def generate_resume(request: GenerateRequest):
             html = template_engine.render_template(
                 request.template_id, optimized.resume
             )
+        _log_stage(
+            logger,
+            "template_render_completed",
+            endpoint="/api/resume/generate",
+            template_id=request.template_id,
+            render_time_ms=_stage_ms(render_start),
+        )
     except Exception as e:
+        _log_stage(
+            logger,
+            "template_render_failed",
+            endpoint="/api/resume/generate",
+            template_id=request.template_id,
+            error_type=categorize_error(e),
+        )
         raise HTTPException(500, f"Template rendering failed: {str(e)}")
 
     # Step 4: Generate PDF
     try:
+        pdf_start = perf_counter()
         pdf_bytes = await pdf_generator.generate_pdf(html)
+        _log_stage(
+            logger,
+            "pdf_generation_completed",
+            endpoint="/api/resume/generate",
+            pdf_time_ms=_stage_ms(pdf_start),
+            pdf_bytes=len(pdf_bytes),
+        )
     except Exception as e:
+        _log_stage(
+            logger,
+            "pdf_generation_failed",
+            endpoint="/api/resume/generate",
+            error_type=categorize_error(e),
+        )
         raise HTTPException(500, f"PDF generation failed: {str(e)}")
 
     # Step 5: Build and return the final response
@@ -214,6 +327,9 @@ async def generate_resume_stream(request: GenerateRequest):
     Stream real generation progress events and finish with the generate result.
     """
 
+    logger = get_logger("resumeai.resume")
+    jd_tokens = _estimate_tokens(request.job_description)
+
     async def event_stream():
         try:
             yield _sse_event(
@@ -224,7 +340,15 @@ async def generate_resume_stream(request: GenerateRequest):
                     "progress": 15,
                 },
             )
+            jd_start = perf_counter()
             jd_analysis = await ai_engine.analyze_job_description(request.job_description)
+            _log_stage(
+                logger,
+                "jd_analysis_completed",
+                endpoint="/api/resume/generate/stream",
+                jd_tokens=jd_tokens,
+                jd_time_ms=_stage_ms(jd_start),
+            )
             resume_with_links = _apply_project_links(request.resume_data, request.project_link_mappings)
 
             yield _sse_event(
@@ -235,8 +359,17 @@ async def generate_resume_stream(request: GenerateRequest):
                     "progress": 45,
                 },
             )
+            opt_start = perf_counter()
             optimized = await ai_engine.optimize_resume(
                 resume_with_links, jd_analysis, request.job_description, request.user_context
+            )
+            _log_stage(
+                logger,
+                "resume_optimization_completed",
+                endpoint="/api/resume/generate/stream",
+                **get_llm_metadata(),
+                prompt_version=ai_engine.PROMPT_VERSION,
+                generation_time_ms=_stage_ms(opt_start),
             )
             optimized.resume = _sync_project_links(resume_with_links, optimized.resume, request.project_link_mappings)
 
@@ -265,7 +398,15 @@ async def generate_resume_stream(request: GenerateRequest):
                     "progress": 88,
                 },
             )
+            pdf_start = perf_counter()
             pdf_bytes = await pdf_generator.generate_pdf(html)
+            _log_stage(
+                logger,
+                "pdf_generation_completed",
+                endpoint="/api/resume/generate/stream",
+                pdf_time_ms=_stage_ms(pdf_start),
+                pdf_bytes=len(pdf_bytes),
+            )
 
             response_data = _build_generation_response(
                 resume_with_links,
@@ -285,6 +426,12 @@ async def generate_resume_stream(request: GenerateRequest):
             )
             yield _sse_event("result", response_data)
         except Exception as e:
+            _log_stage(
+                logger,
+                "stream_generation_failed",
+                endpoint="/api/resume/generate/stream",
+                error_type=categorize_error(e),
+            )
             yield _sse_event("error", {"message": str(e)})
 
     return StreamingResponse(
@@ -345,6 +492,7 @@ async def preview_resume(request: GenerateRequest):
     Generate HTML preview without creating PDF.
     Faster for live preview in the browser.
     """
+    logger = get_logger("resumeai.resume")
     # Analyze & optimize
     try:
         jd_analysis = await ai_engine.analyze_job_description(request.job_description)
@@ -353,6 +501,12 @@ async def preview_resume(request: GenerateRequest):
             resume_with_links, jd_analysis, request.job_description, request.user_context
         )
     except Exception as e:
+        _log_stage(
+            logger,
+            "preview_failed",
+            endpoint="/api/resume/preview",
+            error_type=categorize_error(e),
+        )
         raise HTTPException(500, f"Optimization failed: {str(e)}")
 
     # Render HTML
@@ -367,6 +521,12 @@ async def preview_resume(request: GenerateRequest):
                 request.template_id, optimized.resume
             )
     except Exception as e:
+        _log_stage(
+            logger,
+            "preview_render_failed",
+            endpoint="/api/resume/preview",
+            error_type=categorize_error(e),
+        )
         raise HTTPException(500, f"Template rendering failed: {str(e)}")
 
     response_data = _build_generation_response(
@@ -381,6 +541,7 @@ async def preview_resume(request: GenerateRequest):
 @router.post("/match")
 async def match_resume(request: GenerateRequest):
     """Fast endpoint: Only calculates the match score without generating a PDF or rewriting."""
+    logger = get_logger("resumeai.resume")
     try:
         # 1. Analyze the JD
         jd_analysis = await ai_engine.analyze_job_description(request.job_description)
@@ -395,4 +556,10 @@ async def match_resume(request: GenerateRequest):
         
         return {"evaluation": evaluation}
     except Exception as e:
+        _log_stage(
+            logger,
+            "match_failed",
+            endpoint="/api/resume/match",
+            error_type=categorize_error(e),
+        )
         raise HTTPException(500, f"Match calculation failed: {str(e)}")

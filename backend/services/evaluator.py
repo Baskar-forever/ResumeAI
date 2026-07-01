@@ -19,7 +19,7 @@ import datetime
 from dotenv import load_dotenv
 from openai import AsyncAzureOpenAI
 
-from models.schemas import JDAnalysis, ResumeData
+from backend.models.schemas import JDAnalysis, ResumeData
 
 load_dotenv()
 

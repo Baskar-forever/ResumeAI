@@ -6,10 +6,13 @@ The project focuses on improving resume relevance, ATS compatibility, and applic
 
 ## Features
 
-* Resume parsing from PDF
+* Resume parsing from PDF or pasted text
 * Job description analysis
+* Clarifying questions before generation
 * AI-assisted resume tailoring
 * ATS-friendly PDF generation
+* Live streaming generation progress
+* Fast resume matching and scoring
 * Browser extension integration (Microsoft Edge)
 * FastAPI-based asynchronous backend
 * Privacy-focused processing
@@ -66,17 +69,23 @@ cd ResumeAI
 
 ### Environment Variables
 
-Create a `.env` file:
+Create a `.env` file in `backend/`:
 
 ```env
 AZURE_OPENAI_ENDPOINT=
 AZURE_OPENAI_API_KEY=
 AZURE_OPENAI_DEPLOYMENT=
+AZURE_OPENAI_API_VERSION=2024-12-01-preview
+AI_PROVIDER=azure_fallback
+MISTRAL_API_KEY=
+MISTRAL_MODEL=mistral-small-latest
+MAINTENANCE_MODE=false
 ```
 
 ### Install Dependencies
 
 ```bash
+cd backend
 pip install -r requirements.txt
 playwright install chromium
 ```
@@ -86,6 +95,27 @@ playwright install chromium
 ```bash
 uvicorn backend.main:app --host 0.0.0.0 --port 8000
 ```
+
+If you run from the repo root, set `PYTHONPATH=.` or use the `backend.main:app` import path exactly as shown above.
+
+## API Endpoints
+
+Core resume workflow:
+
+* `POST /api/resume/upload` - upload a PDF resume or paste text
+* `POST /api/resume/questions` - generate clarifying questions before optimization
+* `POST /api/resume/preview` - return HTML preview plus evaluation data
+* `POST /api/resume/generate` - generate optimized resume PDF
+* `POST /api/resume/generate/stream` - stream generation progress over SSE
+* `POST /api/resume/match` - compute match score without rewriting the resume
+* `POST /api/resume/clone-layout` - clone a resume layout from image or PDF
+
+Supporting routes:
+
+* `GET /api/templates` - list available templates
+* `GET /api/templates/{template_id}/preview` - render a template preview
+* `GET /api/health` - health check
+* `GET /maintenance` - maintenance page
 
 ## Browser Extension
 
@@ -103,6 +133,7 @@ Supported platforms currently include:
 * Bring Your Own API Key (BYOK)
 * OpenRouter integration
 * Extension enhancements
+* More automated tests for the resume pipeline
 * Open-source community contributions
 
 ## Demo
@@ -134,4 +165,3 @@ LinkedIn: [<your-linkedin>](https://www.linkedin.com/in/baskar-g-ceo/)
 ## License
 
 MIT License
-

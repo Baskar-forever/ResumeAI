@@ -7,6 +7,7 @@ import asyncio
 import os
 from pathlib import Path
 from contextlib import asynccontextmanager
+import time
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -19,9 +20,20 @@ load_dotenv()
 if os.name == "nt" and hasattr(asyncio, "WindowsProactorEventLoopPolicy"):
     asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
 
-from routers import resume, templates
-from services.pdf_generator import shutdown_browser
-from services.ai_engine import MAINTENANCE_MODE   # ← single source of truth
+from backend.routers import resume, templates
+from backend.services.pdf_generator import shutdown_browser
+from backend.services.ai_engine import MAINTENANCE_MODE   # ← single source of truth
+from backend.services.observability import (
+    configure_logging,
+    new_request_id,
+    set_request_id,
+    reset_request_id,
+    get_logger,
+    log_event,
+    now_ms,
+)
+
+configure_logging()
 
 # Dynamically find the project directories
 BACKEND_DIR = Path(__file__).resolve().parent
@@ -85,6 +97,43 @@ async def maintenance_gate(request: Request, call_next):
             return HTMLResponse(content=f.read(), status_code=503)
 
     return HTMLResponse("<h1>Under Maintenance</h1>", status_code=503)
+
+
+@app.middleware("http")
+async def request_context(request: Request, call_next):
+    request_id = request.headers.get("x-request-id") or new_request_id()
+    token = set_request_id(request_id)
+    start_ms = now_ms()
+    logger = get_logger("resumeai.request")
+
+    try:
+        response = await call_next(request)
+        duration_ms = now_ms() - start_ms
+        response.headers["x-request-id"] = request_id
+        log_event(
+            logger,
+            "request_completed",
+            request_id=request_id,
+            endpoint=request.url.path,
+            method=request.method,
+            status_code=response.status_code,
+            duration_ms=duration_ms,
+        )
+        return response
+    except Exception as exc:
+        duration_ms = now_ms() - start_ms
+        log_event(
+            logger,
+            "request_failed",
+            request_id=request_id,
+            endpoint=request.url.path,
+            method=request.method,
+            duration_ms=duration_ms,
+            error_type=exc.__class__.__name__,
+        )
+        raise
+    finally:
+        reset_request_id(token)
 
 
 # ── Routers & static files ────────────────────────────────────────────────────
