@@ -1,88 +1,76 @@
 # ResumeAI
 
-ResumeAI is an AI-powered resume tailoring platform that helps job seekers customize resumes for specific job descriptions while preserving the accuracy of their original experience.
+ResumeAI is an AI-powered resume tailoring platform that helps job seekers adapt a resume to a specific job description while preserving factual accuracy.
 
-The project focuses on improving resume relevance, ATS compatibility, and application quality through AI-assisted resume optimization.
+## What it does
 
-## Features
+* Parses resumes from PDF or pasted text
+* Analyzes job descriptions for required and preferred skills
+* Asks clarifying questions before rewriting content
+* Tailors resume content with AI
+* Renders ATS-friendly resume templates
+* Generates PDF output with Playwright
+* Streams generation progress over SSE
+* Computes a fast match score without rewriting the resume
+* Supports a browser extension workflow for supported job sites
 
-* Resume parsing from PDF or pasted text
-* Job description analysis
-* Clarifying questions before generation
-* AI-assisted resume tailoring
-* ATS-friendly PDF generation
-* Live streaming generation progress
-* Fast resume matching and scoring
-* Browser extension integration (Microsoft Edge)
-* FastAPI-based asynchronous backend
-* Privacy-focused processing
+## Tech Stack
 
-## Technology Stack
+* Backend: Python, FastAPI, AsyncIO
+* AI: Azure OpenAI with Mistral fallback
+* PDF generation: Playwright + Chromium
+* Templating: Jinja2
+* Frontend: HTML, Tailwind CSS, JavaScript
 
-### Backend
+## Project Structure
 
-* Python
-* FastAPI
-* AsyncIO
-
-### AI
-
-* Azure OpenAI
-
-### PDF Generation
-
-* Playwright
-* Headless Chromium
-
-### Frontend
-
-* HTML
-* Tailwind CSS
-* JavaScript
-
-### Infrastructure
-
-* Oracle Cloud Free Tier
-
-## Architecture
-
-User Upload
-↓
-Resume Parsing
-↓
-Job Description Analysis
-↓
-AI Tailoring Engine
-↓
-Resume Generation
-↓
-PDF Export
+* `backend/main.py` - FastAPI app entry point
+* `backend/routers/resume.py` - upload, preview, generate, match, and clone endpoints
+* `backend/routers/templates.py` - template metadata and preview routes
+* `backend/services/ai_engine.py` - resume parsing, JD analysis, and optimization
+* `backend/services/pdf_generator.py` - HTML to PDF rendering
+* `backend/services/template_engine.py` - template rendering
+* `backend/services/evaluator.py` - score and diff logic
+* `backend/services/observability.py` - structured request/LLM logging
+* `backend/models/schemas.py` - request and response models
 
 ## Quick Start
 
-### Clone Repository
+### 1. Clone the repo
 
 ```bash
 git clone https://github.com/YOUR_USERNAME/ResumeAI.git
 cd ResumeAI
 ```
 
-### Environment Variables
+### 2. Configure environment variables
 
-Create a `.env` file in `backend/`:
+Create `backend/.env`:
 
 ```env
 AZURE_OPENAI_ENDPOINT=
 AZURE_OPENAI_API_KEY=
 AZURE_OPENAI_DEPLOYMENT=
 AZURE_OPENAI_API_VERSION=2024-12-01-preview
+AZURE_OPENAI_EMBEDDING_DEPLOYMENT=
+
 AI_PROVIDER=azure_fallback
 MISTRAL_API_KEY=
 MISTRAL_MODEL=mistral-small-latest
+
+PROMPT_VERSION=2026-06-30.1
+AI_CACHE_MAXSIZE=100
 MAINTENANCE_MODE=false
 ```
 
-### Install Dependencies
+Notes:
+
+* `AI_PROVIDER=azure_fallback` tries Azure first, then falls back to Mistral.
+* `AI_PROVIDER=azure` forces Azure only.
+* `AI_PROVIDER=mistral` forces Mistral only.
+* `AZURE_OPENAI_EMBEDDING_DEPLOYMENT` is optional and used for semantic scoring when present.
+
+### 3. Install dependencies
 
 ```bash
 cd backend
@@ -90,41 +78,68 @@ pip install -r requirements.txt
 playwright install chromium
 ```
 
-### Run Application
+### 4. Run the app
 
 ```bash
 uvicorn backend.main:app --host 0.0.0.0 --port 8000
 ```
 
-If you run from the repo root, set `PYTHONPATH=.` or use the `backend.main:app` import path exactly as shown above.
+If you run from the repository root, keep the `backend.main:app` import path as shown above.
 
 ## API Endpoints
 
-Core resume workflow:
+### Resume workflow
 
-* `POST /api/resume/upload` - upload a PDF resume or paste text
-* `POST /api/resume/questions` - generate clarifying questions before optimization
+* `POST /api/resume/upload` - upload a PDF resume or paste resume text
+* `POST /api/resume/questions` - generate clarifying questions before tailoring
 * `POST /api/resume/preview` - return HTML preview plus evaluation data
-* `POST /api/resume/generate` - generate optimized resume PDF
-* `POST /api/resume/generate/stream` - stream generation progress over SSE
-* `POST /api/resume/match` - compute match score without rewriting the resume
-* `POST /api/resume/clone-layout` - clone a resume layout from image or PDF
+* `POST /api/resume/generate` - generate an optimized PDF resume
+* `POST /api/resume/generate/stream` - stream generation progress over Server-Sent Events
+* `POST /api/resume/match` - compute match score only, without rewriting
+* `POST /api/resume/clone-layout` - clone a resume layout from PDF or image
 
-Supporting routes:
+### Supporting routes
 
 * `GET /api/templates` - list available templates
 * `GET /api/templates/{template_id}/preview` - render a template preview
 * `GET /api/health` - health check
 * `GET /maintenance` - maintenance page
+* `GET /privacy` - privacy policy
+* `GET /terms` - terms of service
+* `GET /extension-permissions` - extension permissions page
+* `GET /robots.txt` - robots file
+* `GET /sitemap.xml` - sitemap
+
+## Templates
+
+Available template IDs:
+
+* `classic`
+* `classic_blue`
+* `modern`
+* `developer`
+* `compact`
 
 ## Browser Extension
 
-ResumeAI includes a Microsoft Edge extension that helps streamline resume tailoring directly from supported job application pages.
+ResumeAI includes a Microsoft Edge extension that helps users tailor resumes directly from supported job application pages.
 
 Supported platforms currently include:
 
 * LinkedIn
 * Indeed
+
+## Development Notes
+
+* The backend is designed to run from `backend/main.py`.
+* The app uses request-scoped logging and includes an `x-request-id` response header.
+* Resume generation is structured as:
+  * upload
+  * JD analysis
+  * optimization
+  * template rendering
+  * PDF generation
+* Clarifying questions are used to avoid inventing missing facts.
 
 ## Roadmap
 
@@ -134,21 +149,13 @@ Supported platforms currently include:
 * OpenRouter integration
 * Extension enhancements
 * More automated tests for the resume pipeline
-* Open-source community contributions
 
 ## Demo
 
-Website:
-https://resumeai.works
-
-Privacy Policy:
-https://resumeai.works/privacy
-
-Terms of Service:
-https://resumeai.works/terms
-
-Extension Permissions:
-https://resumeai.works/extension-permissions
+* Website: https://resumeai.works
+* Privacy Policy: https://resumeai.works/privacy
+* Terms of Service: https://resumeai.works/terms
+* Extension Permissions: https://resumeai.works/extension-permissions
 
 ## Disclaimer
 
@@ -160,7 +167,7 @@ Users are responsible for reviewing generated content before submitting applicat
 
 Baskar R
 
-LinkedIn: [<your-linkedin>](https://www.linkedin.com/in/baskar-g-ceo/)
+LinkedIn: [Baskar R](https://www.linkedin.com/in/baskar-g-ceo/)
 
 ## License
 
