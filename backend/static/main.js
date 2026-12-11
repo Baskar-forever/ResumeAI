@@ -3,7 +3,10 @@ let currentStep = 1;
 let selectedTemplateId = 'classic';
 let globalResumeData = null;
 let generatedPdfBase64 = null;
+let generatedDocxBase64 = null;
 let generatedCandidateName = '';
+let generatedCoverLetterText = '';
+let generatedCoverLetterPdfBase64 = null;
 let pdfPreviewUrl = null;
 let resumeInputMode = 'file'; // 'file' | 'paste' | 'saved'
 
@@ -42,6 +45,8 @@ const clarifyingQuestionsStep = document.getElementById('clarifying-questions-st
 const projectLinksStep = document.getElementById('project-links-step');
 const userContextInput = document.getElementById('user-context-input');
 const btnDownload = document.getElementById('btn-download');
+const btnDownloadDocx = document.getElementById('btn-download-docx');
+const includeCoverLetterInput = document.getElementById('include-cover-letter');
 const dropzone = document.getElementById('dropzone');
 const uploadPrompt = document.getElementById('upload-prompt');
 const fileDisplay = document.getElementById('file-display');
@@ -193,7 +198,19 @@ document.querySelectorAll('.btn-start-over').forEach(btn => {
         currentStep = 1;
         globalResumeData = null;
         generatedPdfBase64 = null;
+        generatedDocxBase64 = null;
         generatedCandidateName = '';
+        generatedCoverLetterText = '';
+        generatedCoverLetterPdfBase64 = null;
+        if (includeCoverLetterInput) includeCoverLetterInput.checked = false;
+        if (btnDownloadDocx) btnDownloadDocx.classList.add('hidden');
+        ['ats-preflight', 'cover-letter-panel', 'usage-panel'].forEach((id) => {
+            const el = document.getElementById(id);
+            if (el) {
+                el.classList.add('hidden');
+                el.innerHTML = '';
+            }
+        });
         fileInput.value = '';
         jdInput.value = '';
         if (resumeTextInput) resumeTextInput.value = '';
@@ -736,7 +753,8 @@ btnNext4.addEventListener('click', async () => {
             job_description: jdInput.value,
             template_id: selectedTemplateId,
             user_context: userContextInput ? userContextInput.value : '',
-            project_link_mappings: collectProjectLinkMappings()
+            project_link_mappings: collectProjectLinkMappings(),
+            include_cover_letter: Boolean(includeCoverLetterInput && includeCoverLetterInput.checked)
         });
 
         generatedPdfBase64 = data.pdf_base64;
@@ -850,8 +868,116 @@ function renderReviewData(data) {
         }
     }
 
+    generatedDocxBase64 = data.docx_base64 || null;
+    if (btnDownloadDocx) btnDownloadDocx.classList.toggle('hidden', !generatedDocxBase64);
+    renderCoverLetter(data);
+    renderAtsPreflight(data.ats_preflight);
+    renderUsage(data.usage);
+
     setPdfPreview(data.pdf_base64);
     refreshIcons();
+}
+
+function renderAtsPreflight(preflight) {
+    const panel = document.getElementById('ats-preflight');
+    if (!panel) return;
+    if (!preflight || !Array.isArray(preflight.checks) || preflight.checks.length === 0) {
+        panel.classList.add('hidden');
+        panel.innerHTML = '';
+        return;
+    }
+
+    const tone = {
+        pass: 'border-green-200 bg-green-50 text-green-800',
+        warn: 'border-amber-200 bg-amber-50 text-amber-900',
+        fail: 'border-red-200 bg-red-50 text-red-800'
+    };
+    const icon = { pass: 'check-circle-2', warn: 'alert-triangle', fail: 'x-circle' };
+    const panelTone = tone[preflight.status] || tone.warn;
+    const rows = preflight.checks.map((check) => `
+        <li class="flex items-start gap-2">
+            <i data-lucide="${icon[check.status] || icon.warn}" class="w-3.5 h-3.5 mt-0.5 flex-shrink-0"></i>
+            <span><strong>${escapeHtml(check.label)}</strong> — ${escapeHtml(check.detail || '')}</span>
+        </li>
+    `).join('');
+
+    panel.className = `rounded-lg border p-4 text-xs ${panelTone}`;
+    panel.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <p class="font-semibold flex items-center"><i data-lucide="scan-line" class="w-4 h-4 mr-1.5"></i> ATS preflight</p>
+            <span class="font-bold">${Number(preflight.score) || 0}/100</span>
+        </div>
+        <p class="mb-2">${escapeHtml(preflight.summary || '')}</p>
+        <ul class="space-y-1.5">${rows}</ul>
+    `;
+    panel.classList.remove('hidden');
+}
+
+function renderCoverLetter(data) {
+    const panel = document.getElementById('cover-letter-panel');
+    const textEl = document.getElementById('cover-letter-text');
+    const errorEl = document.getElementById('cover-letter-error');
+    const downloadBtn = document.getElementById('btn-download-cover-letter');
+    const copyBtn = document.getElementById('btn-copy-cover-letter');
+    if (!panel || !textEl || !errorEl) return;
+
+    generatedCoverLetterText = data.cover_letter || '';
+    generatedCoverLetterPdfBase64 = data.cover_letter_pdf_base64 || null;
+
+    if (!generatedCoverLetterText && !data.cover_letter_error) {
+        panel.classList.add('hidden');
+        return;
+    }
+
+    panel.classList.remove('hidden');
+    textEl.textContent = generatedCoverLetterText;
+    textEl.classList.toggle('hidden', !generatedCoverLetterText);
+    if (copyBtn) copyBtn.classList.toggle('hidden', !generatedCoverLetterText);
+    if (downloadBtn) downloadBtn.classList.toggle('hidden', !generatedCoverLetterPdfBase64);
+
+    if (data.cover_letter_error) {
+        errorEl.textContent = data.cover_letter_error;
+        errorEl.classList.remove('hidden');
+    } else {
+        errorEl.textContent = '';
+        errorEl.classList.add('hidden');
+    }
+}
+
+function renderUsage(usage) {
+    const panel = document.getElementById('usage-panel');
+    if (!panel) return;
+    if (!usage) {
+        panel.classList.add('hidden');
+        panel.innerHTML = '';
+        return;
+    }
+
+    const calls = Number(usage.calls) || 0;
+    const totalTokens = Number(usage.total_tokens) || 0;
+    const promptTokens = Number(usage.prompt_tokens) || 0;
+    const completionTokens = Number(usage.completion_tokens) || 0;
+    const cost = Number(usage.estimated_cost_usd) || 0;
+    const costText = cost > 0 ? `$${cost.toFixed(cost < 0.01 ? 5 : 4)}` : '$0.0000';
+    const providerBits = Object.entries(usage.providers || {}).map(([name, entry]) => {
+        const model = entry.model ? ` (${entry.model})` : '';
+        const tokens = Number(entry.prompt_tokens || 0) + Number(entry.completion_tokens || 0);
+        return `${name}${model}: ${tokens.toLocaleString()} tokens`;
+    });
+
+    panel.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <p class="font-semibold text-slate-700 flex items-center"><i data-lucide="receipt" class="w-4 h-4 mr-1.5"></i> AI usage for this generation</p>
+            <div class="flex flex-wrap items-center gap-3">
+                <span><strong>${totalTokens.toLocaleString()}</strong> tokens</span>
+                <span><strong>${costText}</strong> estimated</span>
+            </div>
+        </div>
+        ${calls ? `<p class="mt-2">${promptTokens.toLocaleString()} prompt + ${completionTokens.toLocaleString()} output tokens across ${calls} AI call(s).</p>` : '<p class="mt-2">No AI tokens were billed for this result because cached analysis was reused.</p>'}
+        ${providerBits.length ? `<p class="mt-1 text-slate-500">${providerBits.map(escapeHtml).join(' · ')}</p>` : ''}
+        <p class="mt-1 text-slate-400">Estimate only; actual provider billing may differ.</p>
+    `;
+    panel.classList.remove('hidden');
 }
 
 // --- PDF preview & download ---
@@ -885,14 +1011,17 @@ function setPdfPreview(base64Data) {
     }
 }
 
-function triggerDownload(base64Data, candidateName) {
+function triggerDownload(base64Data, candidateName, options = {}) {
     if (!base64Data) return;
     const cleanName = candidateName
         ? candidateName.replace(/[^a-zA-Z0-9]/g, '_').replace(/_+/g, '_')
         : 'Candidate';
-    const dynamicFilename = `${cleanName || 'Candidate'}.pdf`;
+    const extension = options.extension || 'pdf';
+    const mime = options.mime || 'application/pdf';
+    const suffix = options.suffix || '';
+    const dynamicFilename = `${cleanName || 'Candidate'}${suffix}.${extension}`;
 
-    const blob = new Blob([base64ToBytes(base64Data)], { type: 'application/pdf' });
+    const blob = new Blob([base64ToBytes(base64Data)], { type: mime });
     const url = URL.createObjectURL(blob);
 
     const link = document.createElement('a');
@@ -911,6 +1040,55 @@ btnDownload.addEventListener('click', () => {
     }
     triggerDownload(generatedPdfBase64, generatedCandidateName);
 });
+
+if (btnDownloadDocx) {
+    btnDownloadDocx.addEventListener('click', () => {
+        if (!generatedDocxBase64) {
+            alert('No DOCX is ready yet. Please generate your resume first.');
+            return;
+        }
+        triggerDownload(generatedDocxBase64, generatedCandidateName, {
+            extension: 'docx',
+            mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            suffix: ' - Resume'
+        });
+    });
+}
+
+const btnDownloadCoverLetter = document.getElementById('btn-download-cover-letter');
+if (btnDownloadCoverLetter) {
+    btnDownloadCoverLetter.addEventListener('click', () => {
+        if (!generatedCoverLetterPdfBase64) return;
+        triggerDownload(generatedCoverLetterPdfBase64, generatedCandidateName, {
+            suffix: ' - Cover Letter'
+        });
+    });
+}
+
+const btnCopyCoverLetter = document.getElementById('btn-copy-cover-letter');
+if (btnCopyCoverLetter) {
+    btnCopyCoverLetter.addEventListener('click', async () => {
+        if (!generatedCoverLetterText) return;
+        const originalHtml = btnCopyCoverLetter.innerHTML;
+        try {
+            await navigator.clipboard.writeText(generatedCoverLetterText);
+        } catch {
+            const helper = document.createElement('textarea');
+            helper.value = generatedCoverLetterText;
+            helper.style.position = 'fixed';
+            helper.style.opacity = '0';
+            document.body.appendChild(helper);
+            helper.select();
+            try { document.execCommand('copy'); } catch { /* ignore */ }
+            document.body.removeChild(helper);
+        }
+        btnCopyCoverLetter.textContent = 'Copied!';
+        setTimeout(() => {
+            btnCopyCoverLetter.innerHTML = originalHtml;
+            refreshIcons();
+        }, 1500);
+    });
+}
 
 // --- Application history (metadata + small PDF copies, capped) ---
 function readHistory() {

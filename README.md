@@ -10,6 +10,10 @@ ResumeAI is an AI-powered resume tailoring platform that helps job seekers adapt
 * Tailors resume content with AI
 * Renders ATS-friendly resume templates
 * Generates PDF output with Playwright
+* Exports an editable DOCX copy of the tailored resume
+* Optionally writes a matching cover letter and cover-letter PDF
+* Runs an ATS preflight check (page count, text extraction, contact info, dates, keyword coverage)
+* Reports exact token usage and an estimated API cost for each tailored resume
 * Streams generation progress over SSE
 * Computes a fast match score without rewriting the resume
 * Supports a browser extension workflow for supported job sites
@@ -29,6 +33,8 @@ ResumeAI is an AI-powered resume tailoring platform that helps job seekers adapt
 * `backend/routers/templates.py` - template metadata and preview routes
 * `backend/services/ai_engine.py` - resume parsing, JD analysis, and optimization
 * `backend/services/pdf_generator.py` - HTML to PDF rendering
+* `backend/services/docx_generator.py` - editable DOCX export
+* `backend/services/ats_checker.py` - deterministic ATS preflight checks
 * `backend/services/template_engine.py` - template rendering
 * `backend/services/evaluator.py` - score and diff logic
 * `backend/services/observability.py` - structured request/LLM logging
@@ -63,6 +69,12 @@ AI_CACHE_MAXSIZE=100
 AI_CACHE_TTL_SECONDS=1800
 MAINTENANCE_MODE=false
 
+# Optional estimate rates (USD per 1M tokens). Keep them in sync with billing.
+AZURE_INPUT_COST_PER_1M=0.15
+AZURE_OUTPUT_COST_PER_1M=0.60
+MISTRAL_INPUT_COST_PER_1M=0.10
+MISTRAL_OUTPUT_COST_PER_1M=0.30
+
 # Optional abuse protection (in-memory, per worker)
 RATE_LIMIT_PER_MINUTE=40
 TRUST_PROXY_HEADERS=false
@@ -74,6 +86,9 @@ Notes:
 * `AI_PROVIDER=azure` forces Azure only.
 * `AI_PROVIDER=mistral` forces Mistral only.
 * `AZURE_OPENAI_EMBEDDING_DEPLOYMENT` is optional and used for semantic scoring when present.
+* Token and cost values in API responses are estimates. Update the `*_COST_PER_1M` rates to match your provider contract.
+* The displayed usage covers the generation request: job-description analysis, resume optimization, and the optional cover letter. Resume upload parsing is a separate request and is not included in that total.
+* Set `include_cover_letter: true` in a generate request to also produce a cover letter and cover-letter PDF.
 
 ### 3. Install dependencies
 
@@ -120,7 +135,7 @@ rendering, so memory grows quickly on small free-tier hosts.
 * `POST /api/resume/upload` - upload a PDF/DOCX/TXT resume or paste resume text
 * `POST /api/resume/questions` - generate clarifying questions before tailoring
 * `POST /api/resume/preview` - return HTML preview plus evaluation data
-* `POST /api/resume/generate` - generate an optimized PDF resume
+* `POST /api/resume/generate` - generate an optimized PDF, DOCX, ATS preflight, and optional cover letter
 * `POST /api/resume/generate/stream` - stream generation progress over Server-Sent Events
 * `POST /api/resume/match` - compute match score only, without rewriting
 * `POST /api/resume/clone-layout` - clone a resume layout from PDF or image

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+from datetime import date
 from urllib.parse import urlparse
 
 from jinja2 import Environment, FileSystemLoader, BaseLoader
@@ -60,3 +61,69 @@ def render_template(template_id: str, resume_data: ResumeData) -> str:
 def render_custom_template(html_template: str, resume_data: ResumeData) -> str:
     template = string_env.from_string(html_template)
     return template.render(**_template_data(resume_data))
+
+
+_COVER_LETTER_TEMPLATE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cover Letter</title>
+<style>
+    @page { size: A4; margin: 20mm 22mm; }
+    * { box-sizing: border-box; }
+    body {
+        margin: 0;
+        font-family: Calibri, 'Segoe UI', Arial, sans-serif;
+        font-size: 11pt;
+        line-height: 1.55;
+        color: #1f2937;
+    }
+    .header { border-bottom: 2px solid #111827; padding-bottom: 10px; margin-bottom: 18px; }
+    .name { font-size: 22pt; font-weight: 700; letter-spacing: -0.02em; }
+    .contact { margin-top: 6px; font-size: 9pt; color: #4b5563; }
+    .date { margin-bottom: 16px; font-size: 10pt; color: #4b5563; }
+    .letter { white-space: pre-wrap; }
+</style>
+</head>
+<body>
+    <div class="header">
+        <div class="name">{{ name }}</div>
+        {% if contact_line %}<div class="contact">{{ contact_line }}</div>{% endif %}
+    </div>
+    <div class="date">{{ today }}</div>
+    <div class="letter">{{ letter_text }}</div>
+</body>
+</html>
+"""
+
+
+def render_cover_letter(
+    resume_data: ResumeData,
+    letter_text: str,
+    job_title: str | None = None,
+    company: str | None = None,
+) -> str:
+    """Render a clean, single-column cover letter PDF page."""
+    data = _template_data(resume_data)
+    contact_parts = [
+        data.get("email"),
+        data.get("phone"),
+        data.get("location"),
+        data.get("linkedin"),
+        data.get("github"),
+        data.get("portfolio"),
+    ]
+    contact_line = " | ".join(
+        str(part).strip() for part in contact_parts if part and str(part).strip()
+    )
+    today_value = date.today()
+    today = f"{today_value:%B} {today_value.day}, {today_value.year}"
+    template = string_env.from_string(_COVER_LETTER_TEMPLATE)
+    return template.render(
+        **data,
+        contact_line=contact_line,
+        today=today,
+        letter_text=(letter_text or "").strip(),
+        job_title=job_title or "",
+        company=company or "",
+    )

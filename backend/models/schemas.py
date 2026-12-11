@@ -166,6 +166,41 @@ class EvaluationBreakdown(BaseModel):
     inferred_title: str = Field("", description="Conservative title inferred from experience")
 
 
+class LLMProviderUsage(BaseModel):
+    """Token usage for one AI provider during a request."""
+    model: str = Field("", description="Provider model used")
+    calls: int = Field(0, ge=0)
+    prompt_tokens: int = Field(0, ge=0)
+    completion_tokens: int = Field(0, ge=0)
+    estimated_cost_usd: float = Field(0.0, ge=0)
+
+
+class LLMUsage(BaseModel):
+    """Token and estimated-cost summary for one tailoring request."""
+    calls: int = Field(0, ge=0)
+    prompt_tokens: int = Field(0, ge=0)
+    completion_tokens: int = Field(0, ge=0)
+    total_tokens: int = Field(0, ge=0)
+    estimated_cost_usd: float = Field(0.0, ge=0)
+    providers: dict[str, LLMProviderUsage] = Field(default_factory=dict)
+
+
+class ATSCheck(BaseModel):
+    id: str
+    label: str
+    status: str = Field("pass", description="pass | warn | fail")
+    detail: str = ""
+
+
+class ATSPreflight(BaseModel):
+    """Heuristic ATS readiness checks for the generated resume."""
+    score: int = Field(0, ge=0, le=100)
+    status: str = Field("warn", description="pass | warn | fail")
+    page_count: Optional[int] = Field(None, ge=0)
+    checks: list[ATSCheck] = Field(default_factory=list)
+    summary: str = ""
+
+
 class GenerateRequest(BaseModel):
     """Request body for the /api/resume/generate endpoint."""
     resume_data: ResumeData
@@ -174,6 +209,7 @@ class GenerateRequest(BaseModel):
     custom_html: Optional[str] = Field(None, max_length=200000, description="Custom HTML template from AI cloner")
     user_context: Optional[str] = Field(None, max_length=20000, description="User-provided clarifications, links, or evidence for optimization")
     project_link_mappings: dict[str, str] = Field(default_factory=dict, description="Map project name to URL")
+    include_cover_letter: bool = Field(False, description="Also write a cover letter from the same resume facts")
 
 
 class PreviewResponse(BaseModel):
@@ -187,11 +223,17 @@ class PreviewResponse(BaseModel):
     evaluation: EvaluationBreakdown
     changes: ChangeSummary
     optimized_resume: ResumeData
+    ats_preflight: Optional[ATSPreflight] = None
+    usage: Optional[LLMUsage] = None
+    cover_letter: Optional[str] = None
+    cover_letter_error: Optional[str] = None
 
 
 class GenerateResponse(PreviewResponse):
     """Response for PDF generation."""
     pdf_base64: str = Field(..., description="Base64-encoded PDF output")
+    docx_base64: Optional[str] = Field(None, description="Base64-encoded editable DOCX output")
+    cover_letter_pdf_base64: Optional[str] = Field(None, description="Base64-encoded cover letter PDF")
 
 
 class UploadResponse(BaseModel):

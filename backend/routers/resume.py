@@ -10,7 +10,7 @@ from time import perf_counter
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from fastapi.responses import StreamingResponse
 from models.schemas import GenerateRequest, UploadResponse, GenerateResponse, PreviewResponse
-from services import pdf_extractor, ai_engine, template_engine, pdf_generator, ai_cloner, evaluator
+from services import pdf_extractor, ai_engine, template_engine, pdf_generator, ai_cloner, evaluator, docx_generator, ats_checker
 from services.observability import get_logger, log_event, categorize_error, get_request_id, get_llm_metadata
 
 router = APIRouter(prefix="/api/resume", tags=["resume"])
@@ -52,6 +52,11 @@ async def _build_generation_response(
     job_description: str,
     pdf_bytes: bytes | None = None,
     user_context: str | None = None,
+    template_id: str | None = None,
+    cover_letter: str | None = None,
+    cover_letter_error: str | None = None,
+    cover_letter_pdf_bytes: bytes | None = None,
+    docx_bytes: bytes | None = None,
 ) -> dict:
     evaluation = await evaluator.compute_resume_evaluation(
         original_resume,
@@ -84,6 +89,27 @@ async def _build_generation_response(
         "optimized_resume": optimized.resume.model_dump(),
     }
 
+    try:
+        response["ats_preflight"] = ats_checker.run_ats_preflight(
+            optimized.resume,
+            pdf_bytes=pdf_bytes,
+            keyword_analysis=evaluation.get("keyword_analysis"),
+            template_id=template_id,
+        )
+    except Exception:
+        response["ats_preflight"] = None
+
+    usage = ai_engine.get_llm_usage()
+    if usage is not None:
+        response["usage"] = usage
+    if cover_letter:
+        response["cover_letter"] = cover_letter
+    if cover_letter_error:
+        response["cover_letter_error"] = cover_letter_error
+    if cover_letter_pdf_bytes is not None:
+        response["cover_letter_pdf_base64"] = base64.b64encode(cover_letter_pdf_bytes).decode("utf-8")
+    if docx_bytes is not None:
+        response["docx_base64"] = base64.b64encode(docx_bytes).decode("utf-8")
     if pdf_bytes is not None:
         response["pdf_base64"] = base64.b64encode(pdf_bytes).decode("utf-8")
 
@@ -240,6 +266,7 @@ async def generate_resume(request: GenerateRequest):
     The main pipeline: optimize resume for JD, inject into template, generate PDF.
     This version is optimized for stability and correct data handling.
     """
+    ai_engine.start_llm_usage()
     logger = get_logger("resumeai.resume")
     jd_tokens = _estimate_tokens(request.job_description)
     resume_tokens = _estimate_tokens(request.resume_data.model_dump_json())
@@ -347,7 +374,74 @@ async def generate_resume(request: GenerateRequest):
         )
         raise HTTPException(500, f"PDF generation failed: {str(e)}")
 
-    # Step 5: Build and return the final response
+    # Step 5: Optional cover letter
+    cover_letter = None
+    cover_letter_error = None
+    cover_letter_pdf_bytes = None
+    if request.include_cover_letter:
+        try:
+            cover_start = perf_counter()
+            cover_letter = await ai_engine.generate_cover_letter(
+                optimized.resume,
+                jd_analysis,
+                request.job_description,
+                request.user_context,
+            )
+            _log_stage(
+                logger,
+                "cover_letter_completed",
+                endpoint="/api/resume/generate",
+                cover_letter_time_ms=_stage_ms(cover_start),
+                cover_letter_chars=len(cover_letter),
+            )
+        except Exception as e:
+            cover_letter_error = str(e)
+            _log_stage(
+                logger,
+                "cover_letter_failed",
+                endpoint="/api/resume/generate",
+                error_type=categorize_error(e),
+            )
+
+        if cover_letter:
+            try:
+                cover_html = template_engine.render_cover_letter(
+                    optimized.resume,
+                    cover_letter,
+                    job_title=jd_analysis.job_title,
+                    company=jd_analysis.company,
+                )
+                cover_letter_pdf_bytes = await pdf_generator.generate_pdf(cover_html)
+            except Exception as e:
+                cover_letter_error = f"Cover letter PDF failed: {str(e)}"
+                _log_stage(
+                    logger,
+                    "cover_letter_pdf_failed",
+                    endpoint="/api/resume/generate",
+                    error_type=categorize_error(e),
+                )
+
+    # Step 6: Editable DOCX export
+    docx_bytes = None
+    try:
+        docx_start = perf_counter()
+        docx_bytes = docx_generator.generate_resume_docx(optimized.resume)
+        _log_stage(
+            logger,
+            "docx_generation_completed",
+            endpoint="/api/resume/generate",
+            docx_time_ms=_stage_ms(docx_start),
+            docx_bytes=len(docx_bytes),
+        )
+    except Exception as e:
+        _log_stage(
+            logger,
+            "docx_generation_failed",
+            endpoint="/api/resume/generate",
+            error_type=categorize_error(e),
+        )
+
+    # Step 7: Build and return the final response
     return await _build_generation_response(
         resume_with_links,
         optimized,
@@ -355,6 +449,11 @@ async def generate_resume(request: GenerateRequest):
         request.job_description,
         pdf_bytes=pdf_bytes,
         user_context=request.user_context,
+        template_id=request.template_id,
+        cover_letter=cover_letter,
+        cover_letter_error=cover_letter_error,
+        cover_letter_pdf_bytes=cover_letter_pdf_bytes,
+        docx_bytes=docx_bytes,
     )
 
 
@@ -368,6 +467,7 @@ async def generate_resume_stream(request: GenerateRequest):
     jd_tokens = _estimate_tokens(request.job_description)
 
     async def event_stream():
+        ai_engine.start_llm_usage()
         try:
             yield _sse_event(
                 "status",
@@ -410,6 +510,42 @@ async def generate_resume_stream(request: GenerateRequest):
             )
             optimized.resume = _sync_project_links(resume_with_links, optimized.resume, request.project_link_mappings)
 
+            cover_letter = None
+            cover_letter_error = None
+            cover_letter_pdf_bytes = None
+            if request.include_cover_letter:
+                yield _sse_event(
+                    "status",
+                    {
+                        "stage": "writing_cover_letter",
+                        "message": "Writing cover letter...",
+                        "progress": 62,
+                    },
+                )
+                try:
+                    cover_start = perf_counter()
+                    cover_letter = await ai_engine.generate_cover_letter(
+                        optimized.resume,
+                        jd_analysis,
+                        request.job_description,
+                        request.user_context,
+                    )
+                    _log_stage(
+                        logger,
+                        "cover_letter_completed",
+                        endpoint="/api/resume/generate/stream",
+                        cover_letter_time_ms=_stage_ms(cover_start),
+                        cover_letter_chars=len(cover_letter),
+                    )
+                except Exception as e:
+                    cover_letter_error = str(e)
+                    _log_stage(
+                        logger,
+                        "cover_letter_failed",
+                        endpoint="/api/resume/generate/stream",
+                        error_type=categorize_error(e),
+                    )
+
             yield _sse_event(
                 "status",
                 {
@@ -445,6 +581,49 @@ async def generate_resume_stream(request: GenerateRequest):
                 pdf_bytes=len(pdf_bytes),
             )
 
+            if cover_letter:
+                yield _sse_event(
+                    "status",
+                    {
+                        "stage": "generating_cover_letter",
+                        "message": "Creating cover letter PDF...",
+                        "progress": 92,
+                    },
+                )
+                try:
+                    cover_html = template_engine.render_cover_letter(
+                        optimized.resume,
+                        cover_letter,
+                        job_title=jd_analysis.job_title,
+                        company=jd_analysis.company,
+                    )
+                    cover_letter_pdf_bytes = await pdf_generator.generate_pdf(cover_html)
+                except Exception as e:
+                    cover_letter_error = f"Cover letter PDF failed: {str(e)}"
+                    _log_stage(
+                        logger,
+                        "cover_letter_pdf_failed",
+                        endpoint="/api/resume/generate/stream",
+                        error_type=categorize_error(e),
+                    )
+
+            docx_bytes = None
+            try:
+                docx_bytes = docx_generator.generate_resume_docx(optimized.resume)
+                _log_stage(
+                    logger,
+                    "docx_generation_completed",
+                    endpoint="/api/resume/generate/stream",
+                    docx_bytes=len(docx_bytes),
+                )
+            except Exception as e:
+                _log_stage(
+                    logger,
+                    "docx_generation_failed",
+                    endpoint="/api/resume/generate/stream",
+                    error_type=categorize_error(e),
+                )
+
             response_data = await _build_generation_response(
                 resume_with_links,
                 optimized,
@@ -452,6 +631,11 @@ async def generate_resume_stream(request: GenerateRequest):
                 request.job_description,
                 pdf_bytes=pdf_bytes,
                 user_context=request.user_context,
+                template_id=request.template_id,
+                cover_letter=cover_letter,
+                cover_letter_error=cover_letter_error,
+                cover_letter_pdf_bytes=cover_letter_pdf_bytes,
+                docx_bytes=docx_bytes,
             )
 
             yield _sse_event(
@@ -530,6 +714,7 @@ async def preview_resume(request: GenerateRequest):
     Generate HTML preview without creating PDF.
     Faster for live preview in the browser.
     """
+    ai_engine.start_llm_usage()
     logger = get_logger("resumeai.resume")
     # Analyze & optimize
     try:
@@ -573,6 +758,7 @@ async def preview_resume(request: GenerateRequest):
         jd_analysis,
         request.job_description,
         user_context=request.user_context,
+        template_id=request.template_id,
     )
     response_data["html"] = html
     return response_data
@@ -580,6 +766,7 @@ async def preview_resume(request: GenerateRequest):
 @router.post("/match")
 async def match_resume(request: GenerateRequest):
     """Fast endpoint: Only calculates the match score without generating a PDF or rewriting."""
+    ai_engine.start_llm_usage()
     logger = get_logger("resumeai.resume")
     try:
         # 1. Analyze the JD
@@ -594,7 +781,7 @@ async def match_resume(request: GenerateRequest):
             user_context=request.user_context or "",
         )
         
-        return {"evaluation": evaluation}
+        return {"evaluation": evaluation, "usage": ai_engine.get_llm_usage()}
     except Exception as e:
         _log_stage(
             logger,
