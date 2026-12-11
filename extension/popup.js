@@ -31,9 +31,10 @@ function saveState() {
         jdText:       jdInput.value,
         fileName:     document.getElementById("file-name").textContent,
         fileSize:     document.getElementById("file-size").textContent,
-        origScore:    document.getElementById("orig-score").textContent,
         optScore:     document.getElementById("opt-score").textContent,
+        fitLevel:     document.getElementById("fit-level-badge").textContent,
         scoreDelta:   document.getElementById("score-delta").textContent,
+        matchMode:    document.getElementById("score-delta-suffix").style.display === "none",
         scoreVisible: document.getElementById("score-display").classList.contains("show"),
         statusText:   statusDiv.textContent,
         statusType:   statusDiv.className
@@ -68,10 +69,12 @@ function restoreState(s) {
 
     // Restore score if present
     if (s.scoreVisible) {
-        document.getElementById("orig-score").textContent  = s.origScore  || "0";
-        document.getElementById("opt-score").textContent   = s.optScore   || "0";
-        document.getElementById("score-delta").textContent = s.scoreDelta || "+0%";
-        document.getElementById("score-display").classList.add("show");
+        renderScore({
+            score: s.optScore || 0,
+            delta: s.scoreDelta || "+0%",
+            matchMode: Boolean(s.matchMode),
+            fitLevel: s.fitLevel || ""
+        });
     }
 
     // Restore progress bar
@@ -100,6 +103,47 @@ function setProgress(pct, activeStep) {
         if      (i + 1 < activeStep)  l.classList.add("done");
         else if (i + 1 === activeStep) l.classList.add("active");
     });
+}
+
+function renderScore({ score, delta, matchMode = false, fitLevel = "" }) {
+    const scoreDisplay = document.getElementById("score-display");
+    const circle = document.getElementById("score-circle");
+    const badge = document.getElementById("fit-level-badge");
+    const deltaEl = document.getElementById("score-delta");
+    const caption = document.getElementById("score-delta-caption");
+    const suffix = document.getElementById("score-delta-suffix");
+
+    document.getElementById("opt-score").textContent = score;
+    if (fitLevel) badge.textContent = fitLevel;
+    if (matchMode) {
+        caption.textContent = "Baseline match for this job";
+        deltaEl.textContent = "";
+        suffix.textContent = "";
+        suffix.style.display = "none";
+    } else {
+        caption.textContent = "Improved by";
+        deltaEl.textContent = delta;
+        suffix.textContent = "from original";
+        suffix.style.display = "";
+    }
+
+    scoreDisplay.style.display = "flex";
+    scoreDisplay.classList.add("show");
+
+    setTimeout(() => {
+        circle.style.strokeDashoffset = 314 - (Number(score) / 100) * 314;
+    }, 50);
+
+    if (score >= 80) {
+        badge.style.background = "var(--green-50)"; badge.style.color = "var(--green-700)";
+        circle.style.stroke = "var(--green-600)";
+    } else if (score >= 60) {
+        badge.style.background = "#fef9c3"; badge.style.color = "#854d0e";
+        circle.style.stroke = "#eab308";
+    } else {
+        badge.style.background = "var(--red-50)"; badge.style.color = "var(--red-600)";
+        circle.style.stroke = "var(--red-500)";
+    }
 }
 
 function revealCard(card) {
@@ -138,6 +182,7 @@ function removeFile() {
     cardGenerate.style.opacity  = "0";
 
     document.getElementById("score-display").classList.remove("show");
+    document.getElementById("score-display").style.display = "none";
     jdInput.value = "";
     charCount.textContent = "0";
 
@@ -168,7 +213,14 @@ fileInput.addEventListener("change", async (e) => {
 
     try {
         const response = await fetch(`${API_URL}/upload`, { method: "POST", body: formData });
-        if (!response.ok) throw new Error("Upload failed");
+        if (!response.ok) {
+            let detail = "Upload failed";
+            try {
+                const parsed = await response.json();
+                if (parsed && parsed.detail) detail = parsed.detail;
+            } catch { /* keep generic message */ }
+            throw new Error(detail);
+        }
         const data = await response.json();
 
         globalResumeData = data.resume_data;
@@ -186,7 +238,7 @@ fileInput.addEventListener("change", async (e) => {
         saveState();
 
     } catch (err) {
-        setStatus("Error parsing resume. Please try again.", "error");
+        setStatus(err.message || "Error parsing resume. Please try again.", "error");
         removeFile();
     }
 });
@@ -198,13 +250,15 @@ dropzone.addEventListener("drop", (e) => {
     e.preventDefault();
     dropzone.classList.remove("drag-over");
     const file = e.dataTransfer.files[0];
-    if (file && file.type === "application/pdf") {
+    const allowed = [".pdf", ".docx", ".txt", ".md"];
+    const name = (file?.name || "").toLowerCase();
+    if (file && allowed.some(ext => name.endsWith(ext))) {
         const dt = new DataTransfer();
         dt.items.add(file);
         fileInput.files = dt.files;
         fileInput.dispatchEvent(new Event("change"));
     } else {
-        setStatus("Only PDF files are supported.", "error");
+        setStatus("Please upload a PDF, DOCX, or TXT file.", "error");
     }
 });
 
@@ -283,42 +337,18 @@ btnGenerate.addEventListener("click", async () => {
         if (!response.ok) throw new Error("Generation failed");
         const data = await response.json();
 
-        const origScore = data.evaluation.original_score || 0;
-        const optScore  = data.evaluation.real_score     || 0;
+        const origScore = data.evaluation?.original_score || 0;
+        const optScore  = data.evaluation?.real_score     || 0;
         const delta     = optScore - origScore;
-        const fitLevel  = data.evaluation.keyword_analysis.fit_level || "Unknown Fit";
+        const fitLevel  = data.evaluation?.keyword_analysis?.fit_level || "Unknown Fit";
 
-        // Update Text
-        document.getElementById("opt-score").textContent   = optScore;
-        document.getElementById("score-delta").textContent = `+${delta}%`;
-        document.getElementById("fit-level-badge").textContent = fitLevel;
-        
-        // Show container
-        const scoreDisplay = document.getElementById("score-display");
-        scoreDisplay.style.display = "flex";
-
-        // Animate Circular Progress
-        // 314 is the circumference of r=50 circle (2 * PI * 50)
-        const circle = document.getElementById("score-circle");
-        const offset = 314 - (optScore / 100) * 314;
-        
-        // Small delay to ensure CSS transition triggers after display: flex
-        setTimeout(() => {
-            circle.style.strokeDashoffset = offset;
-        }, 50);
-
-        // Update badge colors based on fit
-        const badge = document.getElementById("fit-level-badge");
-        if (optScore >= 80) {
-            badge.style.background = "var(--green-50)"; badge.style.color = "var(--green-700)";
-            circle.style.stroke = "var(--green-600)";
-        } else if (optScore >= 60) {
-            badge.style.background = "#fef9c3"; badge.style.color = "#854d0e"; // Yellow
-            circle.style.stroke = "#eab308";
-        } else {
-            badge.style.background = "var(--red-50)"; badge.style.color = "var(--red-600)";
-            circle.style.stroke = "var(--red-500)";
-        }
+        // Update score panel (delta + fit badge + circular progress)
+        renderScore({
+            score: optScore,
+            delta: `${delta >= 0 ? "+" : ""}${delta}%`,
+            matchMode: false,
+            fitLevel
+        });
 
         // Trigger download
         const cleanName = (globalResumeData.name || "Candidate")
@@ -340,7 +370,7 @@ btnGenerate.addEventListener("click", async () => {
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
             </svg>
-            Generate Tailored Resume`;
+            Auto-Tailor Resume`;
     }
 });
 
@@ -366,23 +396,13 @@ document.getElementById("btn-match-only").addEventListener("click", async () => 
             })
         });
         
+        if (!response.ok) throw new Error("Match calculation failed");
         const data = await response.json();
-        const score = data.evaluation.original_score || 0;
-        const fitLevel = data.evaluation.keyword_analysis.fit_level || "Calculated";
-        
-        // Populate the same score display UI
-        document.getElementById("orig-score").textContent = score;
-        document.getElementById("opt-score").textContent = score; // Set both to same for match-only
-        document.getElementById("score-delta").textContent = "Baseline";
-        document.getElementById("fit-level-badge").textContent = fitLevel;
-        
-        const scoreDisplay = document.getElementById("score-display");
-        scoreDisplay.style.display = "flex";
-        
-        setTimeout(() => {
-            document.getElementById("score-circle").style.strokeDashoffset = 314 - (score / 100) * 314;
-        }, 50);
-        
+        const score = data.evaluation?.original_score || 0;
+        const fitLevel = data.evaluation?.keyword_analysis?.fit_level || "Calculated";
+
+        renderScore({ score, matchMode: true, fitLevel });
+
         setStatus(`Baseline Match: ${score}%`, "success");
         saveState();
     } catch (err) {

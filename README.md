@@ -4,7 +4,7 @@ ResumeAI is an AI-powered resume tailoring platform that helps job seekers adapt
 
 ## What it does
 
-* Parses resumes from PDF or pasted text
+* Parses resumes from PDF, DOCX, TXT, or pasted text
 * Analyzes job descriptions for required and preferred skills
 * Asks clarifying questions before rewriting content
 * Tailors resume content with AI
@@ -60,7 +60,12 @@ MISTRAL_MODEL=mistral-small-latest
 
 PROMPT_VERSION=2026-06-30.1
 AI_CACHE_MAXSIZE=100
+AI_CACHE_TTL_SECONDS=1800
 MAINTENANCE_MODE=false
+
+# Optional abuse protection (in-memory, per worker)
+RATE_LIMIT_PER_MINUTE=40
+TRUST_PROXY_HEADERS=false
 ```
 
 Notes:
@@ -80,17 +85,39 @@ playwright install chromium
 
 ### 4. Run the app
 
+From the `backend` folder:
+
 ```bash
-uvicorn backend.main:app --host 0.0.0.0 --port 8000
+uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-If you run from the repository root, keep the `backend.main:app` import path as shown above.
+Or from the repository root:
+
+```bash
+uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+Open <http://localhost:8000/app>. The backend adds its own folder to the
+Python path and loads `backend/.env` explicitly, so both commands work.
+
+> No system Poppler install is needed: PDF-to-image conversion for layout
+> cloning uses PyMuPDF, which installs from `pip`.
+
+For a production Linux host:
+
+```bash
+cd backend
+gunicorn main:app -k uvicorn.workers.UvicornWorker -w 2 -b 0.0.0.0:8000
+```
+
+Keep the worker count low: each worker starts its own Chromium instance for PDF
+rendering, so memory grows quickly on small free-tier hosts.
 
 ## API Endpoints
 
 ### Resume workflow
 
-* `POST /api/resume/upload` - upload a PDF resume or paste resume text
+* `POST /api/resume/upload` - upload a PDF/DOCX/TXT resume or paste resume text
 * `POST /api/resume/questions` - generate clarifying questions before tailoring
 * `POST /api/resume/preview` - return HTML preview plus evaluation data
 * `POST /api/resume/generate` - generate an optimized PDF resume

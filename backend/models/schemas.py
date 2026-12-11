@@ -109,7 +109,13 @@ class KeywordAnalysisResult(BaseModel):
 class HallucinationDetection(BaseModel):
     hallucination_detected: bool = False
     added_skills: list[str] = Field(default_factory=list)
+    added_metrics: list[str] = Field(default_factory=list, description="Numbers in the tailored resume not found in the original or user context")
     risk_level: str = Field("low", description="low | medium | high")
+
+class ExperienceAnalysis(BaseModel):
+    candidate_years: float = Field(0, ge=0)
+    required_years: int = Field(0, ge=0)
+    yoe_score: int = Field(0, ge=0, le=100)
 
 class DiffSummaryChanges(BaseModel):
     before: str = ""
@@ -147,6 +153,7 @@ class EvaluationBreakdown(BaseModel):
     real_score: int = Field(..., ge=0, le=100)
     original_score: int = Field(0, ge=0, le=100)
     keyword_analysis: KeywordAnalysisResult
+    experience_analysis: Optional[ExperienceAnalysis] = None
     hallucination: HallucinationDetection
     recruiter_trust_score: int = Field(0, ge=0, le=100)
     ats_score: int = Field(0, ge=0, le=100)
@@ -162,10 +169,10 @@ class EvaluationBreakdown(BaseModel):
 class GenerateRequest(BaseModel):
     """Request body for the /api/resume/generate endpoint."""
     resume_data: ResumeData
-    job_description: str
+    job_description: str = Field(..., min_length=50, max_length=30000)
     template_id: str = Field("classic", description="Template ID: classic, modern, developer, or custom")
-    custom_html: Optional[str] = Field(None, description="Custom HTML template from AI cloner")
-    user_context: Optional[str] = Field(None, description="User-provided clarifications, links, or evidence for optimization")
+    custom_html: Optional[str] = Field(None, max_length=200000, description="Custom HTML template from AI cloner")
+    user_context: Optional[str] = Field(None, max_length=20000, description="User-provided clarifications, links, or evidence for optimization")
     project_link_mappings: dict[str, str] = Field(default_factory=dict, description="Map project name to URL")
 
 

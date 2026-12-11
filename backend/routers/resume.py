@@ -45,18 +45,20 @@ def _log_stage(logger, event: str, **fields):
     log_event(logger, event, request_id=get_request_id(), **fields)
 
 
-def _build_generation_response(
+async def _build_generation_response(
     original_resume,
     optimized,
     jd_analysis,
     job_description: str,
     pdf_bytes: bytes | None = None,
+    user_context: str | None = None,
 ) -> dict:
-    evaluation = evaluator.compute_resume_evaluation(
+    evaluation = await evaluator.compute_resume_evaluation(
         original_resume,
         optimized.resume,
         jd_analysis,
         llm_score=optimized.match_score,
+        user_context=user_context or "",
     )
     jd_keywords = evaluator._dedupe_terms(
         jd_analysis.required_skills + jd_analysis.keywords + jd_analysis.expanded_keywords
@@ -131,33 +133,54 @@ async def upload_resume(
     text: str = Form(None),
 ):
     """
-    Upload a resume PDF or paste text. Returns structured resume data.
-    Accepts either a PDF file upload OR raw text.
+    Upload a resume PDF/DOCX/TXT or paste text. Returns structured resume data.
     """
     if not file and not text:
-        raise HTTPException(400, "Please upload a PDF file or paste resume text.")
+        raise HTTPException(400, "Please upload a resume file or paste resume text.")
 
     raw_text = ""
     logger = get_logger("resumeai.resume")
     
     if file:
-        if not file.filename.lower().endswith(".pdf"):
-            raise HTTPException(400, "Only PDF files are supported.")
-        
-        pdf_bytes = await file.read()
-        if len(pdf_bytes) > 5 * 1024 * 1024:  # 5MB limit
+        filename = (file.filename or "").strip().lower()
+        if not filename:
+            raise HTTPException(400, "The uploaded file has no name.")
+
+        file_bytes = await file.read()
+        if not file_bytes:
+            raise HTTPException(400, "The uploaded file is empty.")
+        if len(file_bytes) > 5 * 1024 * 1024:  # 5MB limit
             raise HTTPException(400, "File too large. Maximum 5MB.")
-        
+
         try:
             extraction_start = perf_counter()
-            raw_text = await pdf_extractor.extract_text_from_pdf(pdf_bytes)
+            if filename.endswith(".pdf"):
+                if not file_bytes.startswith(b"%PDF-"):
+                    raise ValueError("This file does not look like a valid PDF. Please upload the original PDF.")
+                raw_text = await pdf_extractor.extract_text_from_pdf(file_bytes)
+                content_type = "pdf"
+            elif filename.endswith(".docx"):
+                # DOCX files are ZIP containers.
+                if not file_bytes.startswith(b"PK"):
+                    raise ValueError("This file does not look like a valid DOCX. Please upload the original file.")
+                raw_text = await pdf_extractor.extract_text_from_docx(file_bytes)
+                content_type = "docx"
+            elif filename.endswith((".txt", ".md")):
+                raw_text = file_bytes.decode("utf-8", errors="ignore").strip()
+                content_type = "text"
+            else:
+                raise HTTPException(400, "Unsupported file type. Please upload a PDF, DOCX, or TXT file.")
+
+            if len(raw_text.strip()) < 50:
+                raise ValueError("Could not read enough text from this file. Please paste your resume text instead.")
+
             _log_stage(
                 logger,
                 "resume_upload_completed",
                 endpoint="/api/resume/upload",
                 file_name=file.filename,
-                content_type="pdf",
-                input_bytes=len(pdf_bytes),
+                content_type=content_type,
+                input_bytes=len(file_bytes),
                 extraction_time_ms=_stage_ms(extraction_start),
                 resume_tokens=_estimate_tokens(raw_text),
             )
@@ -170,10 +193,23 @@ async def upload_resume(
                 error_type=categorize_error(e),
             )
             raise HTTPException(422, str(e))
+        except HTTPException:
+            raise
+        except Exception as e:
+            _log_stage(
+                logger,
+                "resume_upload_failed",
+                endpoint="/api/resume/upload",
+                file_name=file.filename,
+                error_type=categorize_error(e),
+            )
+            raise HTTPException(422, f"Could not read this file: {str(e)}")
     else:
-        raw_text = text.strip()
+        raw_text = (text or "").strip()
         if len(raw_text) < 50:
             raise HTTPException(400, "Resume text is too short. Please provide more content.")
+        if len(raw_text) > 100000:
+            raise HTTPException(400, "Resume text is too long. Please keep it under 100,000 characters.")
 
     # Use AI to parse into structured format
     try:
@@ -312,12 +348,13 @@ async def generate_resume(request: GenerateRequest):
         raise HTTPException(500, f"PDF generation failed: {str(e)}")
 
     # Step 5: Build and return the final response
-    return _build_generation_response(
+    return await _build_generation_response(
         resume_with_links,
         optimized,
         jd_analysis,
         request.job_description,
         pdf_bytes=pdf_bytes,
+        user_context=request.user_context,
     )
 
 
@@ -408,12 +445,13 @@ async def generate_resume_stream(request: GenerateRequest):
                 pdf_bytes=len(pdf_bytes),
             )
 
-            response_data = _build_generation_response(
+            response_data = await _build_generation_response(
                 resume_with_links,
                 optimized,
                 jd_analysis,
                 request.job_description,
                 pdf_bytes=pdf_bytes,
+                user_context=request.user_context,
             )
 
             yield _sse_event(
@@ -529,11 +567,12 @@ async def preview_resume(request: GenerateRequest):
         )
         raise HTTPException(500, f"Template rendering failed: {str(e)}")
 
-    response_data = _build_generation_response(
+    response_data = await _build_generation_response(
         resume_with_links,
         optimized,
         jd_analysis,
         request.job_description,
+        user_context=request.user_context,
     )
     response_data["html"] = html
     return response_data
@@ -547,11 +586,12 @@ async def match_resume(request: GenerateRequest):
         jd_analysis = await ai_engine.analyze_job_description(request.job_description)
         
         # 2. Evaluate the Master Resume against the JD (Pass original_resume for both)
-        evaluation = evaluator.compute_resume_evaluation(
+        evaluation = await evaluator.compute_resume_evaluation(
             original_resume=request.resume_data,
             optimized_resume=request.resume_data, # Use the same resume, no tailoring
             jd_analysis=jd_analysis,
-            llm_score=0
+            llm_score=0,
+            user_context=request.user_context or "",
         )
         
         return {"evaluation": evaluation}

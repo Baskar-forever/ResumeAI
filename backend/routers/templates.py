@@ -70,15 +70,14 @@ async def get_templates():
 
 # ── Preview endpoint ──────────────────────────────────────────────────────────
 from fastapi.responses import HTMLResponse
-from jinja2 import Environment, FileSystemLoader
-import os
+from services.template_engine import file_env
 
-TEMPLATE_DIR = os.path.join(os.path.dirname(__file__), "..", "templates")
+VALID_TEMPLATE_IDS = {template["id"] for template in TEMPLATES}
 
 # Sample data shown in the preview iframe
 PREVIEW_DATA = {
     "name": "Tanmay Goel",
-    "email": "tgoelXX@gmail.com",
+    "email": "tanmay@example.com",
     "phone": "+91 912345678",
     "location": "Bengaluru",
     "linkedin": "linkedin.com/in/tanmaygoel",
@@ -137,13 +136,13 @@ PREVIEW_DATA = {
 @router.get("/{template_id}/preview", response_class=HTMLResponse)
 async def preview_template(template_id: str):
     """Renders a template with sample data for the preview iframe."""
-    template_file = f"{template_id}.html"
-    template_path = os.path.join(TEMPLATE_DIR, template_file)
-    if not os.path.exists(template_path):
+    if template_id not in VALID_TEMPLATE_IDS:
         return HTMLResponse("<p style='font-family:sans-serif;padding:2rem'>Template not found.</p>", status_code=404)
-    env = Environment(loader=FileSystemLoader(TEMPLATE_DIR))
-    tmpl = env.get_template(template_file)
-    html = tmpl.render(**PREVIEW_DATA)
+    try:
+        tmpl = file_env.get_template(f"{template_id}.html")
+        html = tmpl.render(**PREVIEW_DATA)
+    except Exception:
+        return HTMLResponse("<p style='font-family:sans-serif;padding:2rem'>Template could not be rendered.</p>", status_code=500)
     # Inject a padding wrapper so the resume doesn't render flush against
     # the iframe edges in the preview modal.
     padding_style = (

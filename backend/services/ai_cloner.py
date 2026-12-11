@@ -13,23 +13,28 @@ load_dotenv()
 
 _client = None
 
-async def _get_client() -> AsyncAzureOpenAI:
+def _get_client() -> AsyncAzureOpenAI:
     global _client
     if _client is None:
-        _client = AsyncAzureOpenAI( # Use Async client
+        _client = AsyncAzureOpenAI(
             api_version=os.getenv("AZURE_OPENAI_API_VERSION", "2024-12-01-preview"),
             azure_endpoint=os.getenv("AZURE_OPENAI_ENDPOINT"),
             api_key=os.getenv("AZURE_OPENAI_API_KEY"),
         )
     return _client
 
-DEPLOYMENT = os.getenv("AZURE_OPENAI_DEPLOYMENT", "gpt-5.3-chat")
+DEPLOYMENT = os.getenv("AZURE_OPENAI_DEPLOYMENT", "gpt-4o")
 
 
 async def clone_layout_from_image(image_bytes: bytes, mime_type: str = "image/png") -> str:
     """
     Analyze a resume image and generate HTML/CSS that replicates its layout.
     """
+    if not (os.getenv("AZURE_OPENAI_ENDPOINT") and os.getenv("AZURE_OPENAI_API_KEY")):
+        raise RuntimeError(
+            "Layout cloning needs Azure OpenAI vision credentials. "
+            "Set AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_KEY in backend/.env."
+        )
     base64_image = base64.b64encode(image_bytes).decode("utf-8")
     
     system_prompt = """You are an expert Frontend Developer specializing in converting document layouts into clean HTML and CSS for PDF generation.
@@ -87,23 +92,19 @@ RULES:
 
 
 async def convert_pdf_to_image(pdf_bytes: bytes) -> bytes:
-    """Convert first page of a PDF to PNG image using pdf2image."""
-    from pdf2image import convert_from_bytes
-    import io
-    
-    images = await asyncio.to_thread(
-        convert_from_bytes,
-        pdf_bytes,
-        first_page=1,
-        last_page=1,
-        dpi=200,
-    )
-    
-    if not images:
-        raise ValueError("Could not convert PDF to image.")
-    
-    img_buffer = io.BytesIO()
-    images[0].save(img_buffer, format="PNG")
-    img_buffer.seek(0)
-    
-    return img_buffer.read()
+    """Render the first page of a PDF to PNG using PyMuPDF.
+
+    PyMuPDF is a pip-only dependency, so this works without a system
+    Poppler install (unlike pdf2image).
+    """
+    def _render() -> bytes:
+        import fitz  # PyMuPDF
+
+        with fitz.open(stream=pdf_bytes, filetype="pdf") as document:
+            if document.page_count == 0:
+                raise ValueError("This PDF has no pages.")
+            page = document.load_page(0)
+            pixmap = page.get_pixmap(dpi=200)
+            return pixmap.tobytes("png")
+
+    return await asyncio.to_thread(_render)

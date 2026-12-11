@@ -243,18 +243,36 @@ def _token_overlap_score(text1: str, text2: str) -> int:
     return int(round(len(t1 & t2) / len(t1 | t2) * 100))
 
 
-def _semantic_similarity_details(text1: str, text2: str) -> dict[str, Any]:
-    if not text1.strip() or not text2.strip():
-        return {"score": 0, "method": "empty_text"}
+async def _semantic_similarity_scores(texts: list[str], reference: str) -> list[int]:
+    """Compare several keywords to one reference text with a single embedding call.
+
+    Falls back to token overlap when embeddings are not configured or fail.
+    Batching keeps the free tier affordable: one request instead of one per keyword.
+    """
+    if not texts:
+        return []
+    if not reference.strip():
+        return [0 for _ in texts]
+
     if _EMBEDDING_DEPLOYMENT:
         try:
             client = _get_client()
-            resp = client.embeddings.create(model=_EMBEDDING_DEPLOYMENT, input=[text1, text2])
-            sim = _cosine_similarity(resp.data[0].embedding, resp.data[1].embedding)
-            return {"score": int(round(max(0.0, min(1.0, sim)) * 100)), "method": "azure_openai_embeddings"}
+            inputs = [(text if text.strip() else " ") for text in texts] + [reference]
+            resp = await client.embeddings.create(
+                model=_EMBEDDING_DEPLOYMENT,
+                input=inputs,
+            )
+            vectors = [item.embedding for item in resp.data]
+            if len(vectors) == len(inputs):
+                reference_vector = vectors[-1]
+                return [
+                    int(round(max(0.0, min(1.0, _cosine_similarity(vector, reference_vector))) * 100))
+                    for vector in vectors[:-1]
+                ]
         except Exception:
             pass
-    return {"score": _token_overlap_score(text1, text2), "method": "token_overlap_fallback"}
+
+    return [_token_overlap_score(text, reference) for text in texts]
 
 
 
@@ -264,14 +282,17 @@ def _calculate_candidate_yoe(experience_list) -> float:
     return _experience_months(experience_list) / 12.0
 
 
-def _infer_title_from_months(total_months: int) -> str:
-    if total_months < 24:
-        return "AI Engineer"
-    if total_months < 60:
-        return "Senior AI Engineer"
-    if total_months < 96:
-        return "Lead AI Engineer"
-    return "Principal AI Engineer"
+def _infer_title_from_experience(experience_list) -> str:
+    """Use the candidate's most recent real title instead of guessing from months.
+
+    The old version always said "AI Engineer", which made trust/risk metrics
+    wrong for every non-AI resume.
+    """
+    for exp in experience_list or []:
+        title = (getattr(exp, "job_title", "") or "").strip()
+        if title and title.lower() not in {"unknown role", "unknown", "n/a"}:
+            return title
+    return "Professional"
 
 
 def _normalize_skill_term(value: str) -> str:
@@ -279,9 +300,14 @@ def _normalize_skill_term(value: str) -> str:
 
 
 def _collect_evidence_text(resume: ResumeData) -> str:
+    """Text that proves a skill is actually used.
+
+    The skills list itself is intentionally excluded: a skill merely being
+    listed is a claim, not evidence. Otherwise every listed skill verifies
+    itself and the trust metrics become meaningless.
+    """
     parts = [
         resume.profile_summary,
-        " ".join(resume.core_skills),
         " ".join(
             f"{exp.job_title} {exp.company} {' '.join(exp.bullets)}"
             for exp in resume.experience
@@ -481,7 +507,7 @@ def _classify_jd_keywords(
 # ===================================================================
 
 
-def compute_hybrid_keyword_analysis(
+async def compute_hybrid_keyword_analysis(
     resume: ResumeData,
     jd_analysis: JDAnalysis,
 ) -> dict[str, Any]:
@@ -519,6 +545,7 @@ def compute_hybrid_keyword_analysis(
     missing_keywords: list[str] = []
     weak_matches: list[dict[str, str]] = []
     missing_required_count = 0
+    pending_semantic: list[tuple[str, str, str]] = []  # (jd_kw, importance, normalized)
 
     # Track concept hits for coverage upgrade
     concept_hits: dict[str, int] = {}
@@ -562,14 +589,6 @@ def compute_hybrid_keyword_analysis(
                     best_type = match_type
                     best_source = source
 
-        # Semantic fallback
-        if best_type is None:
-            sem = _semantic_similarity_details(norm_kw, full_text)
-            if sem["score"] >= 60:
-                best_type = "semantic"
-                best_source = "experience"
-                best_score = MATCH_SCORES["semantic"] * SECTION_WEIGHTS["experience"] * EVIDENCE_MULTIPLIERS["summary"]
-
         max_possible += SECTION_WEIGHTS["experience"] * imp_weight
 
         if best_type:
@@ -586,12 +605,39 @@ def compute_hybrid_keyword_analysis(
             if best_source == "summary" and best_type not in ("exact", "alias"):
                 weak_matches.append({"keyword": jd_kw, "reason": "only mentioned in summary"})
                 weak_penalty += SUMMARY_ONLY_PENALTY
-            elif best_type == "semantic":
-                weak_matches.append({"keyword": jd_kw, "reason": "semantic similarity only, not exact text"})
-                weak_penalty += SEMANTIC_ONLY_PENALTY
             elif best_source == "skills":
                 weak_penalty += WEAK_MATCH_PENALTY
         else:
+            pending_semantic.append((jd_kw, importance, norm_kw))
+
+    # 3b) Semantic fallback in one batch (avoids one API call per keyword)
+    if pending_semantic and full_text.strip():
+        semantic_scores = await _semantic_similarity_scores(
+            [item[2] for item in pending_semantic], full_text
+        )
+        for (jd_kw, importance, _norm_kw), semantic_score in zip(pending_semantic, semantic_scores):
+            imp_weight = IMPORTANCE_WEIGHTS.get(importance, 0.8)
+            if semantic_score >= 60:
+                semantic_weighted = (
+                    MATCH_SCORES["semantic"]
+                    * SECTION_WEIGHTS["experience"]
+                    * EVIDENCE_MULTIPLIERS["summary"]
+                )
+                total_weighted += semantic_weighted * imp_weight
+                matched_results.append({
+                    "keyword": jd_kw, "type": "semantic", "source": "experience",
+                })
+                weak_matches.append({
+                    "keyword": jd_kw,
+                    "reason": "semantic similarity only, not exact text",
+                })
+                weak_penalty += SEMANTIC_ONLY_PENALTY
+            else:
+                missing_keywords.append(jd_kw)
+                if importance == "required":
+                    missing_required_count += 1
+    elif pending_semantic:
+        for jd_kw, importance, _norm_kw in pending_semantic:
             missing_keywords.append(jd_kw)
             if importance == "required":
                 missing_required_count += 1
@@ -646,15 +692,73 @@ def compute_hybrid_keyword_analysis(
 # ===================================================================
 
 
+_METRIC_PATTERN = re.compile(
+    r"(?:[$₹€£]\s*)?\d[\d,]*(?:\.\d+)?\s*"
+    r"(?:%|percent|x|hours?|hrs?|days?|weeks?|months?|years?|users?|customers?|"
+    r"requests?|ms|milliseconds?|seconds?|secs?|transactions?|records?|downloads?)",
+    re.IGNORECASE,
+)
+
+_METRIC_UNIT_ALIASES = {
+    "percent": "%",
+    "hour": "h", "hours": "h", "hr": "h", "hrs": "h",
+    "second": "s", "seconds": "s", "sec": "s", "secs": "s",
+    "millisecond": "ms", "milliseconds": "ms",
+    "year": "yr", "years": "yr",
+    "user": "user", "users": "user",
+    "customer": "customer", "customers": "customer",
+    "request": "request", "requests": "request",
+    "transaction": "transaction", "transactions": "transaction",
+    "record": "record", "records": "record",
+    "download": "download", "downloads": "download",
+    "day": "d", "days": "d", "week": "w", "weeks": "w",
+    "month": "mo", "months": "mo",
+}
+
+
+def _metric_tokens(text: str) -> set[str]:
+    """Extract quantified claims (percentages, currency, counts with units)."""
+    tokens: set[str] = set()
+    for match in _METRIC_PATTERN.finditer(text or ""):
+        raw = match.group(0).lower().replace(",", "").replace(" ", "")
+        unit_match = re.search(r"[a-z%]+$", raw)
+        if unit_match:
+            unit = unit_match.group(0)
+            raw = raw[: -len(unit)] + _METRIC_UNIT_ALIASES.get(unit, unit)
+        tokens.add(raw)
+    return tokens
+
+
 def check_hallucination(
-    original: ResumeData, optimized: ResumeData,
+    original: ResumeData,
+    optimized: ResumeData,
+    context_text: str = "",
 ) -> dict[str, Any]:
     orig = set(_normalize_phrase(s) for s in original.core_skills if s)
-    opt = set(_normalize_phrase(s) for s in optimized.core_skills if s)
-    added_norm = opt - orig
-    added = [s for s in optimized.core_skills if _normalize_phrase(s) in added_norm]
-    risk = "low" if len(added) < 3 else ("medium" if len(added) < 5 else "high")
-    return {"hallucination_detected": len(added) > 0, "added_skills": added, "risk_level": risk}
+    evidence_text = _collect_evidence_text(original) + " " + (context_text or "")
+    added = [
+        s for s in optimized.core_skills
+        if _normalize_phrase(s) not in orig
+        and not _contains_phrase(evidence_text, s)
+    ]
+
+    original_metrics = _metric_tokens(_collect_evidence_text(original)) | _metric_tokens(context_text)
+    optimized_metrics = _metric_tokens(_collect_evidence_text(optimized))
+    added_metrics = sorted(optimized_metrics - original_metrics)
+
+    if len(added) >= 5 or len(added_metrics) >= 3:
+        risk = "high"
+    elif added or added_metrics:
+        risk = "medium"
+    else:
+        risk = "low"
+
+    return {
+        "hallucination_detected": bool(added or added_metrics),
+        "added_skills": added,
+        "added_metrics": added_metrics,
+        "risk_level": risk,
+    }
 
 
 # ===================================================================
@@ -662,34 +766,46 @@ def check_hallucination(
 # ===================================================================
 
 
-def compute_resume_evaluation(
+async def compute_resume_evaluation(
     original_resume: ResumeData,
     optimized_resume: ResumeData,
     jd_analysis: JDAnalysis,
     llm_score: int,
+    user_context: str = "",
 ) -> dict[str, Any]:
     
     # Calculate Keyword score
-    orig_kw = compute_hybrid_keyword_analysis(original_resume, jd_analysis)
-    opt_kw = compute_hybrid_keyword_analysis(optimized_resume, jd_analysis)
+    orig_kw = await compute_hybrid_keyword_analysis(original_resume, jd_analysis)
+    opt_kw = await compute_hybrid_keyword_analysis(optimized_resume, jd_analysis)
     
     # Calculate Experience Score and conservative title
     total_months = _experience_months(optimized_resume.experience)
     candidate_yoe = total_months / 12.0
     required_yoe = getattr(jd_analysis, 'minimum_years_of_experience', 0)
-    inferred_title = _infer_title_from_months(total_months)
+    inferred_title = _infer_title_from_experience(optimized_resume.experience)
+    has_parseable_dates = any(
+        _infer_date(getattr(exp, "start_date", "") or "")
+        for exp in optimized_resume.experience
+    )
     
-    # Math: If required is 0, give 100%. If they exceed required, give 100%. 
-    # Otherwise, calculate percentage.
+    # If required is 0, give full credit. If dates could not be parsed, use a
+    # neutral value instead of punishing the candidate with a 0.
     if required_yoe <= 0:
         yoe_score = 100
-    else:
+    elif has_parseable_dates:
         yoe_score = int(min(100, (candidate_yoe / required_yoe) * 100))
+    elif optimized_resume.experience:
+        yoe_score = 50
+    else:
+        yoe_score = 0
 
-    # Blend the Keyword Score (80% weight) and the YoE Score (20% weight)
+    # Blend the Keyword Score (80% weight) and the YoE Score (20% weight).
+    # Use the same formula for the original resume so the UI comparison is fair;
+    # previously original_score was keyword-only while real_score included YoE.
     blended_real_score = int((opt_kw["score"] * 0.8) + (yoe_score * 0.2))
+    blended_original_score = int((orig_kw["score"] * 0.8) + (yoe_score * 0.2))
     
-    hal = check_hallucination(original_resume, optimized_resume)
+    hal = check_hallucination(original_resume, optimized_resume, context_text=user_context or "")
     verified_skills, unsupported_skills = _verify_skills(optimized_resume)
 
     skill_support_ratio = len(verified_skills) / max(1, len(optimized_resume.core_skills))
@@ -698,6 +814,10 @@ def compute_resume_evaluation(
         interview_risk_score = min(100, interview_risk_score + 10)
     if inferred_title != jd_analysis.job_title and jd_analysis.minimum_years_of_experience and candidate_yoe < jd_analysis.minimum_years_of_experience:
         interview_risk_score = min(100, interview_risk_score + 15)
+
+    # Numbers that are not supported by the original resume are an interview risk.
+    if hal["added_metrics"]:
+        interview_risk_score = min(100, interview_risk_score + min(20, len(hal["added_metrics"]) * 5))
 
     if interview_risk_score >= 70:
         interview_risk_level = "HIGH"
@@ -708,12 +828,17 @@ def compute_resume_evaluation(
 
     recruiter_trust_score = max(0, min(100, 100 - (len(unsupported_skills) * 8) - (20 if interview_risk_level == "HIGH" else 0)))
     ats_score = max(0, min(100, int(round((opt_kw["score"] * 0.7) + (len(verified_skills) / max(1, len(optimized_resume.core_skills)) * 30)))))
-    technical_credibility_score = max(0, min(100, int(round((len(verified_skills) / max(1, len(optimized_resume.core_skills))) * 70 + (100 if total_months >= 24 else 55)))))
+    experience_factor = min(1.0, total_months / 60.0)  # 5+ years = full credit
+    technical_credibility_score = max(0, min(100, int(round(
+        (len(verified_skills) / max(1, len(optimized_resume.core_skills))) * 60
+        + experience_factor * 40
+    ))))
     
     return {
         "llm_score": llm_score,
         "real_score": blended_real_score,  # Now includes YoE!
-        "original_score": orig_kw["score"], 
+        "original_score": blended_original_score,
+        "original_keyword_score": orig_kw["score"],
         "keyword_analysis": opt_kw,
         "experience_analysis": {
             "candidate_years": round(candidate_yoe, 1),

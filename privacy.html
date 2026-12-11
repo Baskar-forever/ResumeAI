@@ -76,12 +76,15 @@
 
                 <h2>4. Data Storage</h2>
                 <p>
-                    ResumeAI does not permanently store uploaded resumes or job descriptions after processing unless explicitly required for platform functionality. Uploaded documents may be temporarily retained during processing and are not kept beyond what is needed to complete your request.
+                    ResumeAI does not permanently store uploaded resumes or job descriptions. Uploaded documents are processed in memory and are not written to a database. To avoid repeating identical work, parsed resume and job-description results may be kept briefly in a short-lived in-memory cache (up to 30 minutes) and are discarded when that cache expires or the server restarts.
+                </p>
+                <p>
+                    Your saved master resume and application history are stored in your own browser's local storage. You can remove them at any time using the “Forget” or delete controls in the app.
                 </p>
 
                 <h2>5. Third-Party Services</h2>
                 <p>
-                    ResumeAI uses third-party AI services including <strong>Microsoft Azure OpenAI</strong>. Uploaded content may be transmitted to these services solely for processing and generation purposes. Future integrations may include Google Gemini, OpenRouter, and Mistral — this policy will be updated accordingly.
+                    ResumeAI uses third-party AI services including <strong>Microsoft Azure OpenAI</strong> and <strong>Mistral AI</strong>. Content you submit for analysis or tailoring is transmitted to one of these providers solely to process that request. Those providers handle data under their own terms and privacy policies.
                 </p>
 
                 <h2>6. Browser Extension Permissions</h2>

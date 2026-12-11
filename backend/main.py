@@ -5,6 +5,8 @@ Main entry point.
 
 import asyncio
 import os
+import sys
+from collections import defaultdict, deque
 from pathlib import Path
 from contextlib import asynccontextmanager
 import time
@@ -12,9 +14,19 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
-from fastapi.responses import HTMLResponse, FileResponse
+from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, Response
 
-load_dotenv()
+# Dynamically find the project directories.
+# Adding the backend folder to sys.path lets both of these work:
+#   cd backend && uvicorn main:app
+#   uvicorn backend.main:app   (from the repository root)
+BACKEND_DIR = Path(__file__).resolve().parent
+ROOT_DIR = BACKEND_DIR.parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+# Always load backend/.env, regardless of the current working directory.
+load_dotenv(BACKEND_DIR / ".env")
 
 # Playwright requires a Windows event loop policy with subprocess support.
 if os.name == "nt" and hasattr(asyncio, "WindowsProactorEventLoopPolicy"):
@@ -34,10 +46,6 @@ from services.observability import (
 )
 
 configure_logging()
-
-# Dynamically find the project directories
-BACKEND_DIR = Path(__file__).resolve().parent
-ROOT_DIR = BACKEND_DIR.parent
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -69,6 +77,26 @@ app.add_middleware(
 )
 
 
+# ── Basic abuse protection ─────────────────────────────────────────────────────
+# A free, unauthenticated API is an easy target for scripted abuse. This is a
+# deliberately simple in-memory limiter: it protects a single worker and resets
+# on restart. For multi-worker deployments use a shared store (Redis) instead.
+RATE_LIMIT_PER_MINUTE = max(1, int(os.getenv("RATE_LIMIT_PER_MINUTE", "40")))
+TRUST_PROXY_HEADERS = os.getenv("TRUST_PROXY_HEADERS", "false").lower() == "true"
+_rate_buckets: dict[str, deque[float]] = defaultdict(deque)
+_rate_lock = asyncio.Lock()
+
+
+def _client_ip(request: Request) -> str:
+    if TRUST_PROXY_HEADERS:
+        forwarded = request.headers.get("x-forwarded-for", "")
+        if forwarded:
+            return forwarded.split(",")[0].strip()
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
+
+
 # ── Maintenance-mode middleware ────────────────────────────────────────────────
 @app.middleware("http")
 async def maintenance_gate(request: Request, call_next):
@@ -97,6 +125,44 @@ async def maintenance_gate(request: Request, call_next):
             return HTMLResponse(content=f.read(), status_code=503)
 
     return HTMLResponse("<h1>Under Maintenance</h1>", status_code=503)
+
+
+@app.middleware("http")
+async def rate_limit_gate(request: Request, call_next):
+    """Limit API calls per client IP. Non-API routes are never limited."""
+    if (
+        request.method == "OPTIONS"
+        or not request.url.path.startswith("/api/")
+        or request.url.path == "/api/health"
+    ):
+        return await call_next(request)
+
+    # Generation is the expensive path; bucket all API calls together but give
+    # heavy endpoints their own smaller allowance.
+    key = _client_ip(request)
+    now = time.monotonic()
+    window = 60.0
+    limit = RATE_LIMIT_PER_MINUTE
+    if request.url.path in {"/api/resume/generate", "/api/resume/generate/stream", "/api/resume/preview"}:
+        limit = max(2, limit // 4)
+
+    async with _rate_lock:
+        bucket = _rate_buckets[key]
+        while bucket and now - bucket[0] > window:
+            bucket.popleft()
+        if len(bucket) >= limit:
+            retry_after = max(1, int(window - (now - bucket[0])))
+            return JSONResponse(
+                status_code=429,
+                content={
+                    "detail": "Too many requests. Please wait a minute and try again.",
+                    "retry_after_seconds": retry_after,
+                },
+                headers={"Retry-After": str(retry_after)},
+            )
+        bucket.append(now)
+
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -181,12 +247,32 @@ async def serve_extension_permissions():
 
 @app.get("/sitemap.xml")
 async def serve_sitemap():
-    return FileResponse(ROOT_DIR / "sitemap.xml", media_type="application/xml")
+    sitemap_path = ROOT_DIR / "sitemap.xml"
+    if sitemap_path.exists():
+        return FileResponse(sitemap_path, media_type="application/xml")
+    return Response(
+        content=(
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            "<url><loc>https://resumeai.works/</loc></url>"
+            "<url><loc>https://resumeai.works/app</loc></url>"
+            "<url><loc>https://resumeai.works/privacy</loc></url>"
+            "<url><loc>https://resumeai.works/terms</loc></url>"
+            "</urlset>"
+        ),
+        media_type="application/xml",
+    )
 
 
 @app.get("/robots.txt")
 async def serve_robots():
-    return FileResponse(ROOT_DIR / "robots.txt", media_type="text/plain")
+    robots_path = ROOT_DIR / "robots.txt"
+    if robots_path.exists():
+        return FileResponse(robots_path, media_type="text/plain")
+    return Response(
+        content="User-agent: *\nAllow: /\nSitemap: https://resumeai.works/sitemap.xml\n",
+        media_type="text/plain",
+    )
 
 
 @app.get("/api/health")

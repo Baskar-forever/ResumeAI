@@ -302,6 +302,22 @@
             to   { opacity: 1; transform: translateY(0); }
         }
         .fade-in { animation: fadeUp 0.3s ease forwards; }
+
+        /* ── Footer ── */
+        footer {
+            margin-top: auto;
+            padding: 10px 14px;
+            border-top: 1px solid var(--slate-100);
+            text-align: center;
+            font-size: 9px;
+            line-height: 1.7;
+            color: var(--slate-400);
+        }
+        footer a {
+            color: var(--slate-500);
+            text-decoration: underline;
+        }
+        footer a:hover { color: var(--indigo-600); }
     </style>
 </head>
 <body>
@@ -349,8 +365,8 @@
                             <path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"/>
                         </svg>
                     </div>
-                    <p class="main-text">Click to upload PDF</p>
-                    <p class="sub-text">Max 5MB · PDF only</p>
+                    <p class="main-text">Click to upload your resume</p>
+                    <p class="sub-text">Max 5MB · PDF, DOCX, or TXT</p>
                 </div>
                 <div id="file-info">
                     <div class="upload-icon success">
@@ -363,7 +379,7 @@
                     <button id="btn-remove">Remove</button>
                 </div>
             </div>
-            <input type="file" id="file-input" accept=".pdf" style="display:none">
+            <input type="file" id="file-input" accept=".pdf,.docx,.txt,.md" style="display:none">
         </div>
 
         <!-- Step 2: JD (hidden initially) -->
@@ -420,7 +436,9 @@
             </div>
             
             <div style="font-size: 9px; color: var(--slate-400); margin-top: 8px;">
-                Improved by <span id="score-delta" style="color: var(--green-600); font-weight: bold;">+0%</span> from original
+                <span id="score-delta-caption">Improved by</span>
+                <span id="score-delta" style="color: var(--green-600); font-weight: bold;">+0%</span>
+                <span id="score-delta-suffix">from original</span>
             </div>
         </div>
 
@@ -430,13 +448,13 @@
     </div>
 
     <script src="popup.js"></script>
-    <footer class="mt-auto py-3 text-center text-[9px] text-slate-400 border-t border-slate-100 leading-relaxed">
-    ResumeAI Beta v1.0<br>
-    <a href="https://resumeai.works/privacy" class="hover:text-indigo-600 underline" target="_blank">Privacy</a>
-    &nbsp;·&nbsp;
-    <a href="https://resumeai.works/terms" class="hover:text-indigo-600 underline" target="_blank">Terms</a>
-    &nbsp;·&nbsp;
-    <a href="mailto:your-baskargceo@gmail.com" class="hover:text-indigo-600 underline">Report issue</a>
-</footer>
+    <footer>
+        ResumeAI Beta v1.0<br>
+        <a href="https://resumeai.works/privacy" target="_blank" rel="noopener">Privacy</a>
+        &nbsp;·&nbsp;
+        <a href="https://resumeai.works/terms" target="_blank" rel="noopener">Terms</a>
+        &nbsp;·&nbsp;
+        <a href="mailto:baskargceo@gmail.com">Report issue</a>
+    </footer>
 </body>
 </html>

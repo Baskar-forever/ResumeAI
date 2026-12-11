@@ -3,6 +3,13 @@ let currentStep = 1;
 let selectedTemplateId = 'classic';
 let globalResumeData = null;
 let generatedPdfBase64 = null;
+let generatedCandidateName = '';
+let pdfPreviewUrl = null;
+let resumeInputMode = 'file'; // 'file' | 'paste' | 'saved'
+
+const SAVED_RESUME_KEY = 'resumeai_master_resume';
+const HISTORY_KEY = 'resumeHistory';
+const MAX_HISTORY_ITEMS = 10;
 
 const TEMPLATES = [
     { id: 'classic',      name: 'The Clean Classic', type: 'Professional',  color: 'bg-slate-100',  accent: '#111827' },
@@ -22,6 +29,7 @@ const progressContainer = document.getElementById('progress-container');
 const loadingOverlay = document.getElementById('loading-overlay');
 const loadingTitle = document.getElementById('loading-title');
 const loadingDesc = document.getElementById('loading-desc');
+const loadingProgress = document.getElementById('loading-progress');
 
 const fileInput = document.getElementById('file-input');
 const btnNext1 = document.getElementById('btn-next-1');
@@ -34,40 +42,133 @@ const clarifyingQuestionsStep = document.getElementById('clarifying-questions-st
 const projectLinksStep = document.getElementById('project-links-step');
 const userContextInput = document.getElementById('user-context-input');
 const btnDownload = document.getElementById('btn-download');
+const dropzone = document.getElementById('dropzone');
+const uploadPrompt = document.getElementById('upload-prompt');
+const fileDisplay = document.getElementById('file-display');
+const resumeTextInput = document.getElementById('resume-text-input');
+const resumeCharCount = document.getElementById('resume-char-count');
+const savedResumeNote = document.getElementById('saved-resume-note');
 let projectLinkInputs = [];
+
+// --- Helpers ---
+function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+}
+
+function refreshIcons() {
+    if (window.lucide && typeof window.lucide.createIcons === 'function') {
+        window.lucide.createIcons();
+    }
+}
+
+function showLoading(title, desc, progress = 10) {
+    loadingTitle.textContent = title;
+    loadingDesc.textContent = desc;
+    setLoadingProgress(progress);
+    loadingOverlay.classList.remove('hidden');
+    loadingOverlay.classList.add('flex');
+}
+
+function hideLoading() {
+    loadingOverlay.classList.add('hidden');
+    loadingOverlay.classList.remove('flex');
+}
+
+function setLoadingProgress(percent) {
+    if (!loadingProgress) return;
+    const clamped = Math.max(5, Math.min(100, Number(percent) || 5));
+    loadingProgress.style.width = `${clamped}%`;
+}
+
+function safeStorageGet(key) {
+    try {
+        return localStorage.getItem(key);
+    } catch {
+        return null;
+    }
+}
+
+function safeStorageSet(key, value) {
+    try {
+        localStorage.setItem(key, value);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function base64ToBytes(base64Data) {
+    const byteCharacters = atob(base64Data);
+    const byteNumbers = new Uint8Array(byteCharacters.length);
+    for (let i = 0; i < byteCharacters.length; i++) {
+        byteNumbers[i] = byteCharacters.charCodeAt(i);
+    }
+    return byteNumbers;
+}
+
+async function readErrorMessage(response) {
+    try {
+        const text = await response.text();
+        try {
+            const parsed = JSON.parse(text);
+            if (parsed && parsed.detail) return String(parsed.detail);
+        } catch { /* not JSON */ }
+        return text || `Request failed with status ${response.status}`;
+    } catch {
+        return `Request failed with status ${response.status}`;
+    }
+}
 
 // --- Sidebar Routing ---
 function switchView(targetViewId) {
     pageViews.forEach(view => view.classList.add('hidden'));
-    document.getElementById(targetViewId).classList.remove('hidden');
-    
+    const target = document.getElementById(targetViewId);
+    if (target) target.classList.remove('hidden');
+
     navBtns.forEach(btn => {
         btn.classList.remove('bg-slate-100', 'text-slate-900');
         btn.classList.add('text-slate-600');
     });
-    
+
     const activeBtn = document.querySelector(`[id="nav-${targetViewId.split('-')[1]}"]`);
-    if(activeBtn) {
+    if (activeBtn) {
         activeBtn.classList.remove('text-slate-600');
         activeBtn.classList.add('bg-slate-100', 'text-slate-900');
     }
-    
+
     if (targetViewId === 'view-applications-container') renderApplicationsHistory();
     if (targetViewId === 'view-master-container') renderMasterResume();
+    closeMobileSidebar();
 }
 
-document.getElementById('nav-wizard').addEventListener('click', () => switchView('view-wizard-container'));
-document.getElementById('nav-applications').addEventListener('click', () => switchView('view-applications-container'));
-// document.getElementById('nav-master').addEventListener('click', () => switchView('view-master-container'));
-document.getElementById('nav-match').addEventListener('click', () => switchView('view-match-container'));
+function closeMobileSidebar() {
+    const sidebar = document.getElementById('sidebar');
+    if (sidebar && window.innerWidth < 768) {
+        sidebar.classList.add('-translate-x-full');
+    }
+}
+
+document.getElementById('nav-wizard').addEventListener('click', (e) => { e.preventDefault(); switchView('view-wizard-container'); });
+document.getElementById('nav-applications').addEventListener('click', (e) => { e.preventDefault(); switchView('view-applications-container'); });
+document.getElementById('nav-match').addEventListener('click', (e) => { e.preventDefault(); switchView('view-match-container'); });
+
+const menuToggle = document.getElementById('menu-toggle');
+if (menuToggle) {
+    menuToggle.addEventListener('click', () => {
+        document.getElementById('sidebar').classList.toggle('-translate-x-full');
+    });
+}
+
 // --- Wizard Navigation ---
 function updateView() {
     stepViews.forEach((view, index) => {
-        if(index + 1 === currentStep) view.classList.remove('hidden');
+        if (index + 1 === currentStep) view.classList.remove('hidden');
         else view.classList.add('hidden');
     });
 
-    if(currentStep === 5) progressContainer.classList.add('hidden');
+    if (currentStep === 5) progressContainer.classList.add('hidden');
     else progressContainer.classList.remove('hidden');
 
     progressBar.style.width = `${((currentStep - 1) / 4) * 100}%`;
@@ -80,7 +181,7 @@ function updateView() {
             label.classList.remove('text-slate-900');
         }
     });
-    lucide.createIcons();
+    refreshIcons();
 }
 
 document.querySelectorAll('.btn-back').forEach(btn => {
@@ -92,54 +193,265 @@ document.querySelectorAll('.btn-start-over').forEach(btn => {
         currentStep = 1;
         globalResumeData = null;
         generatedPdfBase64 = null;
+        generatedCandidateName = '';
         fileInput.value = '';
         jdInput.value = '';
-        document.getElementById('file-display').classList.add('hidden');
-        document.getElementById('upload-prompt').classList.remove('hidden');
+        if (resumeTextInput) resumeTextInput.value = '';
+        if (resumeCharCount) resumeCharCount.textContent = '0 chars';
+        if (userContextInput) userContextInput.value = '';
+        document.getElementById('char-count').textContent = '0 chars';
+        resetFileDisplay();
+        clearPdfPreview();
+        const verification = document.getElementById('review-verification');
+        if (verification) {
+            verification.classList.add('hidden');
+            verification.innerHTML = '';
+        }
         btnNext1.disabled = true;
-        btnNext1.classList.add('opacity-50');
+        btnNext1.classList.add('opacity-50', 'cursor-not-allowed');
+        btnNext2.disabled = true;
+        btnNext2.classList.add('opacity-50', 'cursor-not-allowed');
+        resumeInputMode = 'file';
+        setUploadTab('file');
+        renderSavedResumeNote();
         updateView();
     });
 });
 
-// --- Step 1: Upload ---
+// --- Step 1: Resume input (file, paste text, or saved browser copy) ---
+function setStep1Ready(ready) {
+    btnNext1.disabled = !ready;
+    btnNext1.classList.toggle('opacity-50', !ready);
+    btnNext1.classList.toggle('cursor-not-allowed', !ready);
+}
+
+function resetFileDisplay() {
+    if (uploadPrompt) uploadPrompt.classList.remove('hidden');
+    if (fileDisplay) {
+        fileDisplay.classList.add('hidden');
+        fileDisplay.classList.remove('flex');
+    }
+}
+
+function showFileDisplay(file) {
+    document.getElementById('file-name').textContent = file.name;
+    document.getElementById('file-size').textContent = (file.size / 1024 / 1024).toFixed(2) + ' MB';
+    if (uploadPrompt) uploadPrompt.classList.add('hidden');
+    if (fileDisplay) {
+        fileDisplay.classList.remove('hidden');
+        fileDisplay.classList.add('flex');
+    }
+}
+
+function setUploadTab(tab) {
+    const uploadPanel = document.getElementById('upload-panel');
+    const pastePanel = document.getElementById('paste-panel');
+    const tabUpload = document.getElementById('tab-upload');
+    const tabPaste = document.getElementById('tab-paste');
+
+    const fileActiveClasses = ['bg-white', 'text-slate-900', 'shadow-sm'];
+    const fileIdleClasses = ['text-slate-600', 'hover:text-slate-900'];
+    const pasteActiveClasses = ['bg-white', 'text-slate-900', 'shadow-sm'];
+    const pasteIdleClasses = ['text-slate-600', 'hover:text-slate-900'];
+
+    if (tab === 'paste') {
+        uploadPanel?.classList.add('hidden');
+        pastePanel?.classList.remove('hidden');
+        tabUpload?.classList.remove(...fileActiveClasses);
+        tabUpload?.classList.add(...fileIdleClasses);
+        tabPaste?.classList.remove(...pasteIdleClasses);
+        tabPaste?.classList.add(...pasteActiveClasses);
+        resumeInputMode = 'paste';
+        setStep1Ready((resumeTextInput?.value.trim().length || 0) >= 50);
+    } else {
+        uploadPanel?.classList.remove('hidden');
+        pastePanel?.classList.add('hidden');
+        tabPaste?.classList.remove(...pasteActiveClasses);
+        tabPaste?.classList.add(...pasteIdleClasses);
+        tabUpload?.classList.remove(...fileIdleClasses);
+        tabUpload?.classList.add(...fileActiveClasses);
+        resumeInputMode = 'file';
+        setStep1Ready(Boolean(fileInput.files[0]));
+    }
+}
+
+document.getElementById('tab-upload')?.addEventListener('click', () => setUploadTab('file'));
+document.getElementById('tab-paste')?.addEventListener('click', () => setUploadTab('paste'));
+
+function acceptResumeFile(file) {
+    if (!file) return;
+    const name = (file.name || '').toLowerCase();
+    const allowed = ['.pdf', '.docx', '.txt', '.md'];
+    if (!allowed.some(ext => name.endsWith(ext))) {
+        alert('Please choose a PDF, DOCX, or TXT file.');
+        return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+        alert('That file is larger than 5MB. Please choose a smaller file.');
+        return;
+    }
+
+    showFileDisplay(file);
+    globalResumeData = null; // require a fresh parse for the new file
+    resumeInputMode = 'file';
+    setStep1Ready(true);
+}
+
 fileInput.addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (file) {
-        document.getElementById('file-name').textContent = file.name;
-        document.getElementById('file-size').textContent = (file.size / 1024 / 1024).toFixed(2) + ' MB';
-        document.getElementById('upload-prompt').classList.add('hidden');
-        document.getElementById('file-display').classList.remove('hidden');
-        document.getElementById('file-display').classList.add('flex');
-        btnNext1.disabled = false;
-        btnNext1.classList.remove('opacity-50', 'cursor-not-allowed');
+    acceptResumeFile(e.target.files[0]);
+});
+
+// Clicking anywhere in the dropzone opens the picker, except on controls.
+dropzone?.addEventListener('click', (e) => {
+    if (e.target.closest('label, button, input')) return;
+    fileInput.click();
+});
+
+document.getElementById('btn-remove-file')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    fileInput.value = '';
+    globalResumeData = null;
+    resetFileDisplay();
+    setStep1Ready((resumeTextInput?.value.trim().length || 0) >= 50 && resumeInputMode === 'paste');
+});
+
+['dragenter', 'dragover'].forEach(eventName => {
+    dropzone?.addEventListener(eventName, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropzone.classList.add('border-indigo-500', 'bg-indigo-50');
+    });
+});
+
+['dragleave', 'drop'].forEach(eventName => {
+    dropzone?.addEventListener(eventName, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropzone.classList.remove('border-indigo-500', 'bg-indigo-50');
+    });
+});
+
+dropzone?.addEventListener('drop', (e) => {
+    const file = e.dataTransfer?.files?.[0];
+    if (!file) return;
+    try {
+        const transfer = new DataTransfer();
+        transfer.items.add(file);
+        fileInput.files = transfer.files;
+    } catch { /* older browsers: fall back to direct handling */ }
+    acceptResumeFile(file);
+});
+
+resumeTextInput?.addEventListener('input', () => {
+    const text = resumeTextInput.value;
+    if (resumeCharCount) resumeCharCount.textContent = `${text.length.toLocaleString()} chars`;
+    if (resumeInputMode === 'paste') {
+        if (text.trim()) globalResumeData = null;
+        setStep1Ready(text.trim().length >= 50);
     }
 });
 
-btnNext1.addEventListener('click', async () => {
-    const file = fileInput.files[0];
-    if (!file) return;
+// --- Saved master resume (browser-only convenience) ---
+function readSavedResume() {
+    const raw = safeStorageGet(SAVED_RESUME_KEY);
+    if (!raw) return null;
+    try {
+        const parsed = JSON.parse(raw);
+        if (!parsed || !parsed.resume || !parsed.resume.name) return null;
+        return parsed;
+    } catch {
+        return null;
+    }
+}
 
-    loadingTitle.textContent = "Extracting Resume...";
-    loadingDesc.textContent = "Parsing your master resume data.";
-    loadingOverlay.classList.remove('hidden');
-    loadingOverlay.classList.add('flex');
+function saveSavedResume(resume) {
+    if (!resume) return;
+    safeStorageSet(SAVED_RESUME_KEY, JSON.stringify({
+        savedAt: Date.now(),
+        name: resume.name || 'Resume',
+        resume
+    }));
+}
+
+function renderSavedResumeNote() {
+    if (!savedResumeNote) return;
+    const saved = readSavedResume();
+    if (!saved) {
+        savedResumeNote.classList.add('hidden');
+        savedResumeNote.classList.remove('flex');
+        return;
+    }
+    const nameEl = document.getElementById('saved-resume-name');
+    if (nameEl) nameEl.textContent = saved.name || 'Saved resume';
+    savedResumeNote.classList.remove('hidden');
+    savedResumeNote.classList.add('flex');
+}
+
+document.getElementById('btn-use-saved')?.addEventListener('click', () => {
+    const saved = readSavedResume();
+    if (!saved) {
+        renderSavedResumeNote();
+        return;
+    }
+    globalResumeData = saved.resume;
+    resumeInputMode = 'saved';
+    setStep1Ready(true);
+    const title = document.getElementById('review-job-title');
+    if (title) title.textContent = '';
+    hideLoading();
+});
+
+document.getElementById('btn-forget-saved')?.addEventListener('click', () => {
+    try { localStorage.removeItem(SAVED_RESUME_KEY); } catch { /* ignore */ }
+    if (resumeInputMode === 'saved') {
+        globalResumeData = null;
+        resumeInputMode = 'file';
+        setStep1Ready(Boolean(fileInput.files[0]));
+    }
+    renderSavedResumeNote();
+});
+
+btnNext1.addEventListener('click', async () => {
+    // Reuse a resume already loaded (saved browser copy) without re-uploading.
+    if (resumeInputMode === 'saved' && globalResumeData) {
+        currentStep = 2;
+        updateView();
+        return;
+    }
 
     const formData = new FormData();
-    formData.append("file", file);
+    const pastedText = resumeTextInput ? resumeTextInput.value.trim() : '';
+    if (resumeInputMode === 'paste') {
+        if (pastedText.length < 50) {
+            alert('Please paste at least a few lines of your resume.');
+            return;
+        }
+        formData.append('text', pastedText);
+    } else {
+        const file = fileInput.files[0];
+        if (!file) {
+            alert('Please choose a resume file first.');
+            return;
+        }
+        formData.append('file', file);
+    }
+
+    showLoading('Extracting Resume...', 'Parsing your master resume data.', 15);
 
     try {
         const response = await fetch('/api/resume/upload', { method: 'POST', body: formData });
-        if (!response.ok) throw new Error(await response.text());
+        if (!response.ok) throw new Error(await readErrorMessage(response));
         const data = await response.json();
         globalResumeData = data.resume_data;
+        resumeInputMode = 'saved';
+        saveSavedResume(globalResumeData);
+        renderSavedResumeNote();
         currentStep = 2;
         updateView();
     } catch (error) {
-        alert("Upload failed: " + error.message);
+        alert('Upload failed: ' + error.message);
     } finally {
-        loadingOverlay.classList.add('hidden');
-        loadingOverlay.classList.remove('flex');
+        hideLoading();
     }
 });
 
@@ -148,20 +460,29 @@ jdInput.addEventListener('input', (e) => {
     const len = e.target.value.length;
     document.getElementById('char-count').textContent = `${len} chars`;
     btnNext2.disabled = len < 50;
-    if(len >= 50) btnNext2.classList.remove('opacity-50', 'cursor-not-allowed');
-    else btnNext2.classList.add('opacity-50', 'cursor-not-allowed');
+    btnNext2.classList.toggle('opacity-50', len < 50);
+    btnNext2.classList.toggle('cursor-not-allowed', len < 50);
 });
 
 btnNext2.addEventListener('click', () => {
     currentStep = 3;
+    updateView();
     loadClarifyingQuestions();
 });
 
 async function loadClarifyingQuestions() {
-    loadingTitle.textContent = "Gathering Evidence Checks...";
-    loadingDesc.textContent = "Finding missing proof before tailoring.";
-    loadingOverlay.classList.remove('hidden');
-    loadingOverlay.classList.add('flex');
+    if (!globalResumeData) {
+        alert('Please load your resume first.');
+        currentStep = 1;
+        updateView();
+        return;
+    }
+
+    if (clarifyingQuestionsStep) {
+        clarifyingQuestionsStep.innerHTML = '<p class="text-sm text-slate-500">Finding missing proof before tailoring...</p>';
+    }
+
+    showLoading('Gathering Evidence Checks...', 'Finding missing proof before tailoring.', 30);
 
     try {
         const response = await fetch('/api/resume/questions', {
@@ -173,23 +494,25 @@ async function loadClarifyingQuestions() {
                 template_id: selectedTemplateId
             })
         });
-        if (!response.ok) throw new Error(await response.text());
+        if (!response.ok) throw new Error(await readErrorMessage(response));
         const data = await response.json();
         const questions = data.clarifying_questions || [];
         if (clarifyingQuestionsStep) {
             clarifyingQuestionsStep.innerHTML = questions.length
                 ? questions.map(q => `
-                    <div class="border border-amber-200 bg-amber-50 rounded-lg p-3 text-sm text-amber-900">${q}</div>
+                    <div class="border border-amber-200 bg-amber-50 rounded-lg p-3 text-sm text-amber-900">${escapeHtml(q)}</div>
                 `).join('')
                 : '<p class="text-sm text-slate-500">No clarification questions were needed.</p>';
         }
         renderProjectLinkInputs();
         updateView();
     } catch (error) {
-        alert("Could not load clarification questions: " + error.message);
+        alert('Could not load clarification questions: ' + error.message);
+        if (clarifyingQuestionsStep) {
+            clarifyingQuestionsStep.innerHTML = '<p class="text-sm text-red-600">Could not load questions. You can still continue or go back and try again.</p>';
+        }
     } finally {
-        loadingOverlay.classList.add('hidden');
-        loadingOverlay.classList.remove('flex');
+        hideLoading();
     }
 }
 
@@ -207,12 +530,12 @@ function renderProjectLinkInputs() {
         <div class="border border-slate-200 rounded-xl p-4 bg-slate-50">
             <div class="flex items-start justify-between gap-3 mb-3">
                 <div>
-                    <p class="font-semibold text-slate-900">${proj.name}</p>
-                    <p class="text-xs text-slate-500">${proj.tech_stack || ''}</p>
+                    <p class="font-semibold text-slate-900">${escapeHtml(proj.name)}</p>
+                    <p class="text-xs text-slate-500">${escapeHtml(proj.tech_stack || '')}</p>
                 </div>
             </div>
             <label class="block text-xs font-medium text-slate-600 mb-1" for="project-link-${idx}">Project link or deployed URL</label>
-            <input data-project-id="${proj.project_id || ''}" id="project-link-${idx}" type="url" value="${proj.link || ''}" placeholder="https://github.com/..." class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 bg-white" />
+            <input data-project-id="${escapeHtml(proj.project_id || '')}" id="project-link-${idx}" type="url" value="${escapeHtml(proj.link || '')}" placeholder="https://github.com/..." class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 bg-white" />
         </div>
     `).join('');
 }
@@ -229,13 +552,11 @@ function collectProjectLinkMappings() {
     return mappings;
 }
 
-// --- Step 3: Device-Agnostic Template Rendering ---
+// --- Step 3/4: Templates ---
 function renderTemplates() {
     templateGrid.innerHTML = TEMPLATES.map(tmpl => `
         <div onclick="selectTemplate('${tmpl.id}')" class="flex flex-col rounded-xl border-2 cursor-pointer overflow-hidden transition-all duration-200 ${selectedTemplateId === tmpl.id ? 'border-slate-900 ring-2 ring-slate-900/10' : 'border-slate-200 hover:border-slate-300'}">
-            <!-- Thumbnail preview area -->
             <div class="relative h-28 ${tmpl.color} flex-shrink-0 overflow-hidden">
-                <!-- Mini resume skeleton lines -->
                 <div class="absolute inset-0 flex flex-col p-3">
                     <div class="w-1/2 h-2 rounded mb-1" style="background:${tmpl.accent};opacity:0.8"></div>
                     <div class="w-1/3 h-1.5 bg-slate-300 rounded mb-2"></div>
@@ -245,11 +566,10 @@ function renderTemplates() {
                     <div class="w-full h-1 bg-slate-200 rounded mb-1"></div>
                     <div class="w-4/5 h-1 bg-slate-200 rounded"></div>
                 </div>
-                <!-- Preview button — top-right corner -->
                 <button
-                    onclick="event.stopPropagation(); openTemplatePreview('${tmpl.id}', '${tmpl.name}')"
+                    onclick="event.stopPropagation(); openTemplatePreview('${tmpl.id}', '${escapeHtml(tmpl.name)}')"
                     class="absolute top-1.5 right-1.5 z-10 flex items-center gap-1 bg-white/90 hover:bg-white text-slate-700 hover:text-slate-900 text-[9px] font-semibold px-2 py-1 rounded-md shadow-sm border border-slate-200 transition-all duration-150"
-                    title="Preview ${tmpl.name}"
+                    title="Preview ${escapeHtml(tmpl.name)}"
                 >
                     <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
@@ -258,10 +578,9 @@ function renderTemplates() {
                     Preview
                 </button>
             </div>
-            <!-- Card footer -->
             <div class="p-3 bg-white border-t border-slate-100 flex-grow min-h-[60px]">
-                <h3 class="font-bold text-xs sm:text-sm text-slate-900 leading-tight">${tmpl.name}</h3>
-                <p class="text-[9px] sm:text-[10px] text-slate-500 uppercase tracking-wider mt-1">${tmpl.type}</p>
+                <h3 class="font-bold text-xs sm:text-sm text-slate-900 leading-tight">${escapeHtml(tmpl.name)}</h3>
+                <p class="text-[9px] sm:text-[10px] text-slate-500 uppercase tracking-wider mt-1">${escapeHtml(tmpl.type)}</p>
             </div>
         </div>
     `).join('');
@@ -269,7 +588,6 @@ function renderTemplates() {
 
 // --- Template Preview Modal ---
 window.openTemplatePreview = function(id, name) {
-    // Create modal if it doesn't exist
     let modal = document.getElementById('template-preview-modal');
     if (!modal) {
         modal = document.createElement('div');
@@ -297,11 +615,10 @@ window.openTemplatePreview = function(id, name) {
             </div>
         `;
         document.body.appendChild(modal);
-        // Close on backdrop click
         modal.addEventListener('click', (e) => { if (e.target === modal) modal.remove(); });
     }
     document.getElementById('preview-modal-title').textContent = name + ' — Preview';
-    document.getElementById('preview-iframe').src = '/api/templates/' + id + '/preview';
+    document.getElementById('preview-iframe').src = '/api/templates/' + encodeURIComponent(id) + '/preview';
     document.getElementById('preview-use-btn').onclick = () => {
         selectTemplate(id);
         modal.remove();
@@ -319,205 +636,431 @@ btnNext3.addEventListener('click', () => {
     updateView();
 });
 
-btnNext4.addEventListener('click', async () => {
-    loadingTitle.textContent = "Analyzing & Generating...";
-    loadingDesc.textContent = "Tailoring your experience to the JD and building the PDF.";
-    loadingOverlay.classList.remove('hidden');
-    loadingOverlay.classList.add('flex');
-    
+// --- Step 5: Generate with live progress ---
+async function postGenerate(payload) {
+    const response = await fetch('/api/resume/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+    });
+    if (!response.ok) throw new Error(await readErrorMessage(response));
+    return response.json();
+}
+
+async function generateWithProgress(payload) {
+    if (!window.fetch || !window.ReadableStream || !window.TextDecoder) {
+        return postGenerate(payload);
+    }
+
+    let response;
     try {
-        const response = await fetch('/api/resume/generate', {
+        response = await fetch('/api/resume/generate/stream', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                resume_data: globalResumeData,
-                job_description: jdInput.value,
-                template_id: selectedTemplateId,
-                user_context: userContextInput ? userContextInput.value : "",
-                project_link_mappings: collectProjectLinkMappings()
-            })
+            body: JSON.stringify(payload)
+        });
+    } catch (err) {
+        return postGenerate(payload);
+    }
+
+    if (!response.ok || !response.body) {
+        if (!response.ok) throw new Error(await readErrorMessage(response));
+        return postGenerate(payload);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let result = null;
+
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+
+            buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+
+            let boundary = buffer.indexOf('\n\n');
+            while (boundary !== -1) {
+                const rawEvent = buffer.slice(0, boundary);
+                buffer = buffer.slice(boundary + 2);
+                boundary = buffer.indexOf('\n\n');
+
+                let eventName = 'message';
+                let data = '';
+                rawEvent.split('\n').forEach((line) => {
+                    if (line.startsWith('event:')) eventName = line.slice(6).trim();
+                    else if (line.startsWith('data:')) data += line.slice(5).trim();
+                });
+                if (!data) continue;
+
+                let parsed;
+                try {
+                    parsed = JSON.parse(data);
+                } catch {
+                    continue;
+                }
+
+                if (eventName === 'status') {
+                    if (parsed.message) loadingDesc.textContent = parsed.message;
+                    if (parsed.progress) setLoadingProgress(parsed.progress);
+                } else if (eventName === 'result') {
+                    result = parsed;
+                } else if (eventName === 'error') {
+                    throw new Error(parsed.message || 'Generation failed.');
+                }
+            }
+        }
+    } catch (err) {
+        try { await reader.cancel(); } catch { /* ignore */ }
+        throw err;
+    }
+
+    if (!result) throw new Error('Generation ended unexpectedly. Please try again.');
+    return result;
+}
+
+btnNext4.addEventListener('click', async () => {
+    if (!globalResumeData) {
+        alert('Please load your resume first.');
+        currentStep = 1;
+        updateView();
+        return;
+    }
+
+    showLoading('Analyzing & Generating...', 'Tailoring your experience to the job description.', 10);
+
+    try {
+        const data = await generateWithProgress({
+            resume_data: globalResumeData,
+            job_description: jdInput.value,
+            template_id: selectedTemplateId,
+            user_context: userContextInput ? userContextInput.value : '',
+            project_link_mappings: collectProjectLinkMappings()
         });
 
-        if (!response.ok) throw new Error(await response.text());
-        const data = await response.json();
-        
         generatedPdfBase64 = data.pdf_base64;
+        generatedCandidateName = data.optimized_resume?.name || globalResumeData?.name || 'Candidate';
         saveApplicationToHistory(data, generatedPdfBase64);
-        
+
         currentStep = 5;
         renderReviewData(data);
         updateView();
     } catch (error) {
-        alert("Generation failed: " + error.message);
+        alert('Generation failed: ' + error.message);
     } finally {
-        loadingOverlay.classList.add('hidden');
-        loadingOverlay.classList.remove('flex');
+        hideLoading();
     }
 });
 
-// --- Step 4: Review ---
+// --- Step 5: Review ---
 function renderReviewData(data) {
     document.getElementById('review-score').textContent = data.evaluation.real_score;
     document.getElementById('original-score').textContent = data.evaluation.original_score || 0;
-    document.getElementById('summary-display').textContent = data.optimized_resume.profile_summary;
-    
-    // 1. Populate Fit Level Badge
-    const fitBadge = document.getElementById('fit-level-display');
-    const fitLevel = data.evaluation.keyword_analysis.fit_level || "Calculated";
-    fitBadge.textContent = fitLevel;
-    fitBadge.classList.remove('hidden');
-    
-    // Style badge based on score
-    if(data.evaluation.real_score >= 80) {
-        fitBadge.className = "bg-green-50 text-green-700 px-3 py-1 rounded-full font-bold text-xs border border-green-100";
-    } else if(data.evaluation.real_score >= 60) {
-        fitBadge.className = "bg-yellow-50 text-yellow-700 px-3 py-1 rounded-full font-bold text-xs border border-yellow-100";
-    } else {
-        fitBadge.className = "bg-red-50 text-red-700 px-3 py-1 rounded-full font-bold text-xs border border-red-100";
+
+    const summary = data.optimized_resume?.profile_summary || '';
+    document.getElementById('summary-display').textContent = summary;
+
+    const jobTitleEl = document.getElementById('review-job-title');
+    if (jobTitleEl) {
+        const firstJdLine = (jdInput.value || '').split('\n').map(l => l.trim()).find(Boolean) || '';
+        jobTitleEl.textContent = firstJdLine
+            ? `Tailored for: ${firstJdLine.slice(0, 100)}`
+            : 'Tailored for the job description you pasted';
     }
 
-    // 2. Render Experience
-    document.getElementById('experience-container').innerHTML = data.optimized_resume.experience.map(exp => `
+    // 1. Populate Fit Level Badge
+    const fitBadge = document.getElementById('fit-level-display');
+    const fitLevel = data.evaluation.keyword_analysis.fit_level || 'Calculated';
+    fitBadge.textContent = fitLevel;
+    fitBadge.classList.remove('hidden');
+
+    if (data.evaluation.real_score >= 80) {
+        fitBadge.className = 'bg-green-50 text-green-700 px-3 py-1 rounded-full font-bold text-xs border border-green-100';
+    } else if (data.evaluation.real_score >= 60) {
+        fitBadge.className = 'bg-yellow-50 text-yellow-700 px-3 py-1 rounded-full font-bold text-xs border border-yellow-100';
+    } else {
+        fitBadge.className = 'bg-red-50 text-red-700 px-3 py-1 rounded-full font-bold text-xs border border-red-100';
+    }
+
+    // 2. Render experience (escaped: resume content is untrusted)
+    const experience = data.optimized_resume?.experience || [];
+    document.getElementById('experience-container').innerHTML = experience.map(exp => `
         <div class="border-l-2 border-slate-200 pl-4 mb-4">
-            <h5 class="font-semibold">${exp.job_title} <span class="text-sm font-normal text-slate-500">at ${exp.company}</span></h5>
-            <ul class="list-disc pl-4 text-sm mt-2">${exp.bullets.map(b => `<li>${b}</li>`).join('')}</ul>
+            <h5 class="font-semibold">${escapeHtml(exp.job_title)} <span class="text-sm font-normal text-slate-500">at ${escapeHtml(exp.company)}</span></h5>
+            <ul class="list-disc pl-4 text-sm mt-2">${(exp.bullets || []).map(b => `<li>${escapeHtml(b)}</li>`).join('')}</ul>
         </div>
     `).join('');
 
-    // 3. Render Matched Keywords (Extracting 'keyword' from the object)
+    // 3. Render matched keywords (backend returns objects: {keyword, type})
     const matched = data.evaluation.keyword_analysis.matched_keywords || [];
-    document.getElementById('skills-matched-container').innerHTML = matched.map(k => 
-        // Note: Backend returns objects like {keyword: "Python", type: "exact"}, so we use k.keyword
-        `<span class="bg-green-100 text-green-800 text-xs px-2 py-1 rounded border border-green-200 shadow-sm">${k.keyword || k}</span>`
-    ).join('');
-        
-    // 4. Render Missing Keywords
+    document.getElementById('skills-matched-container').innerHTML = matched.map(k => {
+        const label = typeof k === 'string' ? k : (k.keyword || '');
+        const type = typeof k === 'object' ? (k.type || '') : '';
+        const tone = type === 'exact'
+            ? 'bg-green-100 text-green-800 border-green-200'
+            : 'bg-emerald-50 text-emerald-700 border-emerald-200';
+        return `<span class="${tone} text-xs px-2 py-1 rounded border shadow-sm" title="${escapeHtml(type || 'match')}">${escapeHtml(label)}</span>`;
+    }).join('');
+
+    // 4. Render missing keywords
     const missing = data.evaluation.keyword_analysis.missing_keywords || [];
-    if(missing.length > 0) {
-        document.getElementById('skills-missing-wrapper').classList.remove('hidden');
-        document.getElementById('skills-missing-container').innerHTML = missing.map(k => 
-            `<span class="bg-slate-50 text-slate-500 text-xs px-2 py-1 rounded border border-slate-200 line-through">${k}</span>`
+    const missingWrapper = document.getElementById('skills-missing-wrapper');
+    if (missing.length > 0) {
+        missingWrapper.classList.remove('hidden');
+        document.getElementById('skills-missing-container').innerHTML = missing.map(k =>
+            `<span class="bg-slate-50 text-slate-500 text-xs px-2 py-1 rounded border border-slate-200 line-through">${escapeHtml(typeof k === 'string' ? k : k.keyword)}</span>`
         ).join('');
     } else {
-        document.getElementById('skills-missing-wrapper').classList.add('hidden');
+        missingWrapper.classList.add('hidden');
     }
 
+    // 5. Verification notes: show anything the candidate should double-check
+    const verification = document.getElementById('review-verification');
+    if (verification) {
+        const hal = data.evaluation.hallucination || {};
+        const exp = data.evaluation.experience_analysis;
+        const notes = [];
+
+        if (hal.added_skills && hal.added_skills.length) {
+            notes.push(`<strong>Skills to confirm:</strong> ${hal.added_skills.map(escapeHtml).join(', ')} — these were not found elsewhere in your evidence.`);
+        }
+        const unsupported = data.evaluation.unsupported_skills || [];
+        if (unsupported.length) {
+            const shown = unsupported.slice(0, 8).map(escapeHtml).join(', ');
+            const more = unsupported.length > 8 ? ` and ${unsupported.length - 8} more` : '';
+            notes.push(`<strong>Skills only listed:</strong> ${shown}${more} — add a bullet or project showing where you used each one.`);
+        }
+        if (hal.added_metrics && hal.added_metrics.length) {
+            notes.push(`<strong>Numbers to verify:</strong> ${hal.added_metrics.map(escapeHtml).join(', ')} — make sure you can defend each one in an interview.`);
+        }
+        if (exp && exp.required_years > 0) {
+            notes.push(`<strong>Experience check:</strong> ${exp.candidate_years} years detected vs ${exp.required_years} required by the job description.`);
+        }
+
+        if (notes.length) {
+            verification.innerHTML = `
+                <p class="font-semibold mb-2 flex items-center"><i data-lucide="shield-alert" class="w-4 h-4 mr-1"></i> Review before sending</p>
+                <ul class="space-y-1 list-disc pl-4">${notes.map(n => `<li>${n}</li>`).join('')}</ul>
+            `;
+            verification.classList.remove('hidden');
+        } else {
+            verification.innerHTML = '';
+            verification.classList.add('hidden');
+        }
+    }
+
+    setPdfPreview(data.pdf_base64);
+    refreshIcons();
 }
 
-// --- Download & History Logic ---
+// --- PDF preview & download ---
+function clearPdfPreview() {
+    const panel = document.getElementById('pdf-preview-panel');
+    const frame = document.getElementById('pdf-preview-frame');
+    if (pdfPreviewUrl) {
+        URL.revokeObjectURL(pdfPreviewUrl);
+        pdfPreviewUrl = null;
+    }
+    if (frame) frame.removeAttribute('src');
+    if (panel) panel.classList.add('hidden');
+}
+
+function setPdfPreview(base64Data) {
+    const panel = document.getElementById('pdf-preview-panel');
+    const frame = document.getElementById('pdf-preview-frame');
+    if (!panel || !frame || !base64Data) {
+        clearPdfPreview();
+        return;
+    }
+    try {
+        const bytes = base64ToBytes(base64Data);
+        const blob = new Blob([bytes], { type: 'application/pdf' });
+        if (pdfPreviewUrl) URL.revokeObjectURL(pdfPreviewUrl);
+        pdfPreviewUrl = URL.createObjectURL(blob);
+        frame.src = pdfPreviewUrl;
+        panel.classList.toggle('hidden', window.innerWidth < 1024);
+    } catch {
+        clearPdfPreview();
+    }
+}
+
 function triggerDownload(base64Data, candidateName) {
     if (!base64Data) return;
-    const cleanName = candidateName ? candidateName.replace(/[^a-zA-Z0-9]/g, '_').replace(/_+/g, '_') : 'Candidate';
-    const dynamicFilename = `${cleanName}.pdf`;
+    const cleanName = candidateName
+        ? candidateName.replace(/[^a-zA-Z0-9]/g, '_').replace(/_+/g, '_')
+        : 'Candidate';
+    const dynamicFilename = `${cleanName || 'Candidate'}.pdf`;
 
-    const byteCharacters = atob(base64Data);
-    const byteNumbers = new Array(byteCharacters.length);
-    for (let i = 0; i < byteCharacters.length; i++) byteNumbers[i] = byteCharacters.charCodeAt(i);
-    const blob = new Blob([new Uint8Array(byteNumbers)], { type: 'application/pdf' });
-    
+    const blob = new Blob([base64ToBytes(base64Data)], { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+
     const link = document.createElement('a');
-    link.href = window.URL.createObjectURL(blob);
+    link.href = url;
     link.download = dynamicFilename;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 3000);
 }
 
 btnDownload.addEventListener('click', () => {
-    triggerDownload(generatedPdfBase64, globalResumeData?.name);
+    if (!generatedPdfBase64) {
+        alert('No PDF is ready yet. Please generate your resume first.');
+        return;
+    }
+    triggerDownload(generatedPdfBase64, generatedCandidateName);
 });
 
+// --- Application history (metadata + small PDF copies, capped) ---
+function readHistory() {
+    const raw = safeStorageGet(HISTORY_KEY);
+    if (!raw) return [];
+    try {
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
+function writeHistory(history) {
+    if (safeStorageSet(HISTORY_KEY, JSON.stringify(history))) return;
+
+    // Storage quota exceeded: keep the newest entries, strip old PDFs.
+    const slimmed = history.map((item, index) => index < 2 ? item : { ...item, pdf: null });
+    if (safeStorageSet(HISTORY_KEY, JSON.stringify(slimmed))) return;
+
+    const minimal = history.slice(0, 3).map(item => ({ ...item, pdf: null }));
+    safeStorageSet(HISTORY_KEY, JSON.stringify(minimal));
+}
+
 function saveApplicationToHistory(apiData, pdfBase64) {
-    let history = JSON.parse(localStorage.getItem('resumeHistory') || '[]');
+    const history = readHistory();
     history.unshift({
         id: Date.now(),
         date: new Date().toLocaleDateString(),
-        score: apiData.evaluation.real_score,
-        name: apiData.optimized_resume.name,
-        pdf: pdfBase64
+        score: apiData.evaluation?.real_score ?? 0,
+        name: apiData.optimized_resume?.name || 'Candidate',
+        jobTitle: (jdInput.value || '').split('\n').map(l => l.trim()).find(Boolean) || '',
+        pdf: pdfBase64 || null
     });
-    localStorage.setItem('resumeHistory', JSON.stringify(history));
+    writeHistory(history.slice(0, MAX_HISTORY_ITEMS));
 }
 
 function renderApplicationsHistory() {
-    const history = JSON.parse(localStorage.getItem('resumeHistory') || '[]');
+    const history = readHistory();
     const tbody = document.getElementById('applications-table-body');
     const emptyState = document.getElementById('empty-state');
-          
+    if (!tbody || !emptyState) return;
+
     if (history.length === 0) {
         tbody.innerHTML = '';
         emptyState.classList.remove('hidden');
         return;
     }
-          
+
     emptyState.classList.add('hidden');
     tbody.innerHTML = history.map(item => `
         <tr class="hover:bg-slate-50 transition-colors">
-            <td class="p-4 text-slate-500">${item.date}</td>
-            <td class="p-4 font-medium">${item.name}</td>
-            <td class="p-4"><span class="bg-green-100 text-green-800 text-xs px-2 py-1 rounded">${item.score}%</span></td>
-            <td class="p-4 flex items-center space-x-3">
-                <button onclick="downloadFromHistory('${item.id}')" class="text-indigo-600 hover:underline text-sm font-semibold">Download</button>
-                <button onclick="deleteFromHistory('${item.id}')" class="text-red-500 hover:underline text-sm font-semibold">Delete</button>
+            <td class="p-4 text-slate-500 whitespace-nowrap">${escapeHtml(item.date || '')}</td>
+            <td class="p-4">
+                <div class="font-medium text-slate-900">${escapeHtml(item.name || 'Candidate')}</div>
+                ${item.jobTitle ? `<div class="text-xs text-slate-400 truncate max-w-[22rem]">${escapeHtml(item.jobTitle)}</div>` : ''}
+            </td>
+            <td class="p-4"><span class="bg-green-100 text-green-800 text-xs px-2 py-1 rounded">${Number(item.score) || 0}%</span></td>
+            <td class="p-4">
+                <div class="flex items-center space-x-3">
+                    <button data-action="download" data-id="${escapeHtml(item.id)}" class="text-indigo-600 hover:underline text-sm font-semibold" ${item.pdf ? '' : 'title="PDF no longer stored"'} >Download</button>
+                    <button data-action="delete" data-id="${escapeHtml(item.id)}" class="text-red-500 hover:underline text-sm font-semibold">Delete</button>
+                </div>
             </td>
         </tr>
     `).join('');
 }
 
-// Add this function to handle the deletion
+document.getElementById('applications-table-body')?.addEventListener('click', (e) => {
+    const button = e.target.closest('button[data-action]');
+    if (!button) return;
+    const id = button.getAttribute('data-id');
+    if (button.dataset.action === 'download') window.downloadFromHistory(id);
+    if (button.dataset.action === 'delete') window.deleteFromHistory(id);
+});
+
+window.downloadFromHistory = function(id) {
+    const item = readHistory().find(h => String(h.id) === String(id));
+    if (!item) {
+        alert('That application could not be found.');
+        return;
+    }
+    if (!item.pdf) {
+        alert('This PDF is no longer stored in your browser. Please generate the resume again to download it.');
+        return;
+    }
+    triggerDownload(item.pdf, item.name);
+};
+
 window.deleteFromHistory = function(id) {
-    let history = JSON.parse(localStorage.getItem('resumeHistory') || '[]');
-    history = history.filter(h => h.id.toString() !== id.toString());
-    localStorage.setItem('resumeHistory', JSON.stringify(history));
-    renderApplicationsHistory(); // Re-render the table
+    const history = readHistory().filter(h => String(h.id) !== String(id));
+    writeHistory(history);
+    renderApplicationsHistory();
 };
 
 function renderMasterResume() {
-    if (globalResumeData) {
-        document.getElementById('master-name-display').textContent = globalResumeData.name;
-        document.getElementById('master-skills-display').textContent = globalResumeData.core_skills.slice(0, 8).join(', ');
-    }
+    if (!globalResumeData) return;
+    const nameEl = document.getElementById('master-name-display');
+    const skillsEl = document.getElementById('master-skills-display');
+    if (nameEl) nameEl.textContent = globalResumeData.name || '';
+    if (skillsEl) skillsEl.textContent = (globalResumeData.core_skills || []).slice(0, 8).join(', ');
 }
 
 // --- Match Resume Page Logic ---
 document.getElementById('btn-run-match').addEventListener('click', async () => {
-    if (!globalResumeData) return alert("Please upload your Master Resume in the 'Tailored Resume' tab first!");
+    if (!globalResumeData) {
+        alert("Please load your Master Resume in the 'Tailored Resume' tab first!");
+        return;
+    }
     const jd = document.getElementById('match-jd-input').value.trim();
-    if (jd.length < 50) return alert("Job description is too short.");
-    
+    if (jd.length < 50) {
+        alert('Job description is too short. Paste at least a few lines.');
+        return;
+    }
+
     const btn = document.getElementById('btn-run-match');
     btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 mr-2 animate-spin"></i> Calculating...`;
     btn.disabled = true;
-    
+    refreshIcons();
+
     try {
         const res = await fetch('/api/resume/match', {
             method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ resume_data: globalResumeData, job_description: jd, template_id: "classic" })
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ resume_data: globalResumeData, job_description: jd, template_id: 'classic' })
         });
+        if (!res.ok) throw new Error(await readErrorMessage(res));
         const data = await res.json();
-        
+
         document.getElementById('match-results-area').classList.remove('hidden');
-        
-        const score = data.evaluation.original_score;
+
+        const score = data.evaluation?.original_score ?? 0;
         document.getElementById('match-page-score-text').textContent = score;
-        
-        // Animate circle (314 is circumference)
+
         setTimeout(() => {
             document.getElementById('match-page-score-ring').style.strokeDashoffset = 314 - (score / 100) * 314;
         }, 50);
-        
-        document.getElementById('match-page-badge').textContent = data.evaluation.keyword_analysis.fit_level;
-        
-    } catch(e) {
-        alert("Error calculating match.");
+
+        document.getElementById('match-page-badge').textContent =
+            data.evaluation?.keyword_analysis?.fit_level || 'Calculated';
+    } catch (e) {
+        alert('Error calculating match: ' + e.message);
     } finally {
         btn.disabled = false;
         btn.innerHTML = `<i data-lucide="scan" class="w-4 h-4 mr-2"></i> Calculate Match Score`;
-        lucide.createIcons();
+        refreshIcons();
     }
 });
 
 // Initialize App
+renderSavedResumeNote();
 updateView();
-lucide.createIcons();
+refreshIcons();
