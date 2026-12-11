@@ -19,13 +19,14 @@ import datetime
 from dotenv import load_dotenv
 from openai import AsyncAzureOpenAI
 
-from backend.models.schemas import JDAnalysis, ResumeData
+from models.schemas import JDAnalysis, ResumeData
 
 load_dotenv()
 
 _NORMALIZE_PATTERN = re.compile(r"[^a-z0-9+#./& -]+")
 _WHITESPACE_PATTERN = re.compile(r"\s+")
 _TOKEN_PATTERN = re.compile(r"[a-z0-9+#./&-]+")
+_MONTH_PATTERN = re.compile(r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b", re.I)
 _EMBEDDING_DEPLOYMENT = os.getenv("AZURE_OPENAI_EMBEDDING_DEPLOYMENT")
 
 _client: AsyncAzureOpenAI | None = None
@@ -51,6 +52,11 @@ WEAK_MATCH_PENALTY = 0.4
 SUMMARY_ONLY_PENALTY = 0.75
 SEMANTIC_ONLY_PENALTY = 0.5
 HARD_REQUIRED_CAP_PER_MISSING = 3
+
+MONTH_LOOKUP = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "sept": 9, "oct": 10, "nov": 11, "dec": 12,
+}
 
 # ===================================================================
 # Base concept map — static domain knowledge
@@ -178,6 +184,39 @@ def _dedupe_terms(values: list[str]) -> list[str]:
     return deduped
 
 
+def _infer_date(value: str) -> datetime.date | None:
+    if not value:
+        return None
+    text = value.strip().lower()
+    if any(token in text for token in ("present", "current", "now")):
+        return datetime.date.today()
+    year_match = re.search(r"(19|20)\d{2}", text)
+    if not year_match:
+        return None
+    year = int(year_match.group(0))
+    month = 1
+    month_match = _MONTH_PATTERN.search(text)
+    if month_match:
+        month = MONTH_LOOKUP.get(month_match.group(0)[:4], MONTH_LOOKUP.get(month_match.group(0)[:3], 1))
+    return datetime.date(year, month, 1)
+
+
+def _month_delta(start: datetime.date, end: datetime.date) -> int:
+    return max(0, (end.year - start.year) * 12 + (end.month - start.month) + 1)
+
+
+def _experience_months(experience_list) -> int:
+    total_months = 0
+    for exp in experience_list:
+        start = _infer_date(getattr(exp, "start_date", "") or "")
+        end = _infer_date(getattr(exp, "end_date", "") or "")
+        if start and end:
+            total_months += _month_delta(start, end)
+        elif start:
+            total_months += _month_delta(start, datetime.date.today())
+    return total_months
+
+
 def _contains_phrase(corpus: str, phrase: str) -> bool:
     normalized_corpus = _normalize_phrase(corpus)
     normalized_phrase = _normalize_phrase(phrase)
@@ -222,33 +261,60 @@ def _semantic_similarity_details(text1: str, text2: str) -> dict[str, Any]:
 
 def _calculate_candidate_yoe(experience_list) -> float:
     """Safely estimates total years of experience from a list of ExperienceItems."""
-    total_months = 0
-    current_year = datetime.datetime.now().year
-    current_month = datetime.datetime.now().month
+    return _experience_months(experience_list) / 12.0
 
-    # Simple regex to find 4-digit years
-    year_pattern = re.compile(r'(19|20)\d{2}')
 
-    for exp in experience_list:
-        dates = f"{exp.start_date} {exp.end_date}".lower()
-        years_found = [int(y) for y in year_pattern.findall(dates)]
-        
-        # If we found at least one year (e.g., "2020 - Present")
-        if years_found:
-            # If "present" or "current" is in the text, use current year as end
-            if "present" in dates or "current" in dates or len(years_found) == 1:
-                start_year = int("20" + str(years_found[0]) if len(str(years_found[0]))==2 else years_found[0])
-                end_year = current_year
-            else:
-                start_year = int("20" + str(years_found[0]) if len(str(years_found[0]))==2 else years_found[0])
-                end_year = int("20" + str(years_found[-1]) if len(str(years_found[-1]))==2 else years_found[-1])
-            
-            # Rough estimate: end year - start year. Add 1 to include the current year.
-            job_years = max(0, end_year - start_year)
-            # If it's the same year, give them 0.5 years (6 months) as a fallback
-            total_months += (job_years * 12) if job_years > 0 else 6
+def _infer_title_from_months(total_months: int) -> str:
+    if total_months < 24:
+        return "AI Engineer"
+    if total_months < 60:
+        return "Senior AI Engineer"
+    if total_months < 96:
+        return "Lead AI Engineer"
+    return "Principal AI Engineer"
 
-    return total_months / 12.0
+
+def _normalize_skill_term(value: str) -> str:
+    return _normalize_phrase(value)
+
+
+def _collect_evidence_text(resume: ResumeData) -> str:
+    parts = [
+        resume.profile_summary,
+        " ".join(resume.core_skills),
+        " ".join(
+            f"{exp.job_title} {exp.company} {' '.join(exp.bullets)}"
+            for exp in resume.experience
+        ),
+        " ".join(
+            f"{proj.name} {proj.tech_stack or ''} {proj.description} {' '.join(proj.bullets)}"
+            for proj in resume.key_projects
+        ),
+        " ".join(
+            f"{edu.degree} {edu.institution} {' '.join(edu.highlights)}"
+            for edu in resume.education
+        ),
+        " ".join(resume.achievements),
+    ]
+    return " ".join(p for p in parts if p)
+
+
+def _verify_skills(resume: ResumeData) -> tuple[list[str], list[str]]:
+    evidence = _collect_evidence_text(resume)
+    verified: list[str] = []
+    unsupported: list[str] = []
+    seen: set[str] = set()
+
+    for skill in resume.core_skills:
+        norm = _normalize_skill_term(skill)
+        if not norm or norm in seen:
+            continue
+        seen.add(norm)
+        if _contains_phrase(evidence, skill):
+            verified.append(skill)
+        else:
+            unsupported.append(skill)
+    return verified, unsupported
 
 # ===================================================================
 # Concept map: merge base + LLM dynamic clusters
@@ -607,9 +673,11 @@ def compute_resume_evaluation(
     orig_kw = compute_hybrid_keyword_analysis(original_resume, jd_analysis)
     opt_kw = compute_hybrid_keyword_analysis(optimized_resume, jd_analysis)
     
-    # Calculate Experience Score
-    candidate_yoe = _calculate_candidate_yoe(optimized_resume.experience)
+    # Calculate Experience Score and conservative title
+    total_months = _experience_months(optimized_resume.experience)
+    candidate_yoe = total_months / 12.0
     required_yoe = getattr(jd_analysis, 'minimum_years_of_experience', 0)
+    inferred_title = _infer_title_from_months(total_months)
     
     # Math: If required is 0, give 100%. If they exceed required, give 100%. 
     # Otherwise, calculate percentage.
@@ -622,6 +690,25 @@ def compute_resume_evaluation(
     blended_real_score = int((opt_kw["score"] * 0.8) + (yoe_score * 0.2))
     
     hal = check_hallucination(original_resume, optimized_resume)
+    verified_skills, unsupported_skills = _verify_skills(optimized_resume)
+
+    skill_support_ratio = len(verified_skills) / max(1, len(optimized_resume.core_skills))
+    interview_risk_score = 100 - min(100, int(round((blended_real_score * 0.6) + (skill_support_ratio * 40))))
+    if any(token in _normalize_phrase(f"{jd_analysis.seniority} {jd_analysis.job_title}") for token in {"lead", "principal", "staff", "architect"}):
+        interview_risk_score = min(100, interview_risk_score + 10)
+    if inferred_title != jd_analysis.job_title and jd_analysis.minimum_years_of_experience and candidate_yoe < jd_analysis.minimum_years_of_experience:
+        interview_risk_score = min(100, interview_risk_score + 15)
+
+    if interview_risk_score >= 70:
+        interview_risk_level = "HIGH"
+    elif interview_risk_score >= 40:
+        interview_risk_level = "MEDIUM"
+    else:
+        interview_risk_level = "LOW"
+
+    recruiter_trust_score = max(0, min(100, 100 - (len(unsupported_skills) * 8) - (20 if interview_risk_level == "HIGH" else 0)))
+    ats_score = max(0, min(100, int(round((opt_kw["score"] * 0.7) + (len(verified_skills) / max(1, len(optimized_resume.core_skills)) * 30)))))
+    technical_credibility_score = max(0, min(100, int(round((len(verified_skills) / max(1, len(optimized_resume.core_skills))) * 70 + (100 if total_months >= 24 else 55)))))
     
     return {
         "llm_score": llm_score,
@@ -634,6 +721,15 @@ def compute_resume_evaluation(
             "yoe_score": yoe_score
         },
         "hallucination": hal,
+        "recruiter_trust_score": recruiter_trust_score,
+        "ats_score": ats_score,
+        "interview_risk_score": interview_risk_score,
+        "technical_credibility_score": technical_credibility_score,
+        "interview_risk_level": interview_risk_level,
+        "verified_skills": verified_skills,
+        "unsupported_skills": unsupported_skills,
+        "total_experience_months": total_months,
+        "inferred_title": inferred_title,
     }
 
 

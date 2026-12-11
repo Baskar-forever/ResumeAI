@@ -9,9 +9,9 @@ import asyncio
 from time import perf_counter
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from fastapi.responses import StreamingResponse
-from backend.models.schemas import GenerateRequest, UploadResponse, GenerateResponse, PreviewResponse
-from backend.services import pdf_extractor, ai_engine, template_engine, pdf_generator, ai_cloner, evaluator
-from backend.services.observability import get_logger, log_event, categorize_error, get_request_id, get_llm_metadata
+from models.schemas import GenerateRequest, UploadResponse, GenerateResponse, PreviewResponse
+from services import pdf_extractor, ai_engine, template_engine, pdf_generator, ai_cloner, evaluator
+from services.observability import get_logger, log_event, categorize_error, get_request_id, get_llm_metadata
 
 router = APIRouter(prefix="/api/resume", tags=["resume"])
 

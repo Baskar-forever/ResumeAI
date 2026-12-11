@@ -148,6 +148,15 @@ class EvaluationBreakdown(BaseModel):
     original_score: int = Field(0, ge=0, le=100)
     keyword_analysis: KeywordAnalysisResult
     hallucination: HallucinationDetection
+    recruiter_trust_score: int = Field(0, ge=0, le=100)
+    ats_score: int = Field(0, ge=0, le=100)
+    interview_risk_score: int = Field(0, ge=0, le=100)
+    technical_credibility_score: int = Field(0, ge=0, le=100)
+    interview_risk_level: str = Field("LOW", description="LOW | MEDIUM | HIGH")
+    verified_skills: list[str] = Field(default_factory=list)
+    unsupported_skills: list[str] = Field(default_factory=list)
+    total_experience_months: int = Field(0, ge=0)
+    inferred_title: str = Field("", description="Conservative title inferred from experience")
 
 
 class GenerateRequest(BaseModel):

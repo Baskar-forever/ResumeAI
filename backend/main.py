@@ -20,10 +20,10 @@ load_dotenv()
 if os.name == "nt" and hasattr(asyncio, "WindowsProactorEventLoopPolicy"):
     asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
 
-from backend.routers import resume, templates
-from backend.services.pdf_generator import shutdown_browser
-from backend.services.ai_engine import MAINTENANCE_MODE   # ← single source of truth
-from backend.services.observability import (
+from routers import resume, templates
+from services.pdf_generator import shutdown_browser
+from services.ai_engine import MAINTENANCE_MODE   # ← single source of truth
+from services.observability import (
     configure_logging,
     new_request_id,
     set_request_id,

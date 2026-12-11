@@ -18,10 +18,10 @@ import re
 from collections import OrderedDict
 from openai import AsyncAzureOpenAI, RateLimitError, APIStatusError
 from dotenv import load_dotenv
-from backend.models.schemas import ResumeData, JDAnalysis, OptimizedResult
+from models.schemas import ResumeData, JDAnalysis, OptimizedResult
 from typing import Optional
 import httpx
-from backend.services.observability import get_logger, log_event, set_llm_metadata
+from services.observability import get_logger, log_event, set_llm_metadata
 
 
 load_dotenv()
