@@ -964,6 +964,10 @@ function renderUsage(usage) {
         const tokens = Number(entry.prompt_tokens || 0) + Number(entry.completion_tokens || 0);
         return `${name}${model}: ${tokens.toLocaleString()} tokens`;
     });
+    const exactCost = Object.keys(usage.providers || {}).includes('openrouter');
+    const costNote = exactCost
+        ? 'OpenRouter reports the exact cost; other providers use the configured estimate.'
+        : 'Estimate only; actual provider billing may differ.';
 
     panel.innerHTML = `
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -975,7 +979,7 @@ function renderUsage(usage) {
         </div>
         ${calls ? `<p class="mt-2">${promptTokens.toLocaleString()} prompt + ${completionTokens.toLocaleString()} output tokens across ${calls} AI call(s).</p>` : '<p class="mt-2">No AI tokens were billed for this result because cached analysis was reused.</p>'}
         ${providerBits.length ? `<p class="mt-1 text-slate-500">${providerBits.map(escapeHtml).join(' · ')}</p>` : ''}
-        <p class="mt-1 text-slate-400">Estimate only; actual provider billing may differ.</p>
+        <p class="mt-1 text-slate-400">${costNote}</p>
     `;
     panel.classList.remove('hidden');
 }

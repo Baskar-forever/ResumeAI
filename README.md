@@ -21,7 +21,7 @@ ResumeAI is an AI-powered resume tailoring platform that helps job seekers adapt
 ## Tech Stack
 
 * Backend: Python, FastAPI, AsyncIO
-* AI: Azure OpenAI with Mistral fallback
+* AI: Azure OpenAI with Mistral and OpenRouter free-model fallback
 * PDF generation: Playwright + Chromium
 * Templating: Jinja2
 * Frontend: HTML, Tailwind CSS, JavaScript
@@ -64,6 +64,12 @@ AI_PROVIDER=azure_fallback
 MISTRAL_API_KEY=
 MISTRAL_MODEL=mistral-small-latest
 
+# OpenRouter free models ($0). Create a key at https://openrouter.ai/keys
+OPENROUTER_API_KEY=
+OPENROUTER_MODEL=openrouter/free
+# OPENROUTER_APP_URL=https://resumeai.works
+# OPENROUTER_APP_TITLE=ResumeAI
+
 PROMPT_VERSION=2026-06-30.1
 AI_CACHE_MAXSIZE=100
 AI_CACHE_TTL_SECONDS=1800
@@ -82,11 +88,14 @@ TRUST_PROXY_HEADERS=false
 
 Notes:
 
-* `AI_PROVIDER=azure_fallback` tries Azure first, then falls back to Mistral.
+* `AI_PROVIDER=azure_fallback` tries Azure first, then Mistral, then OpenRouter.
 * `AI_PROVIDER=azure` forces Azure only.
 * `AI_PROVIDER=mistral` forces Mistral only.
+* `AI_PROVIDER=openrouter` forces OpenRouter only. `free` and `openrouter_free` are accepted aliases.
+* `OPENROUTER_MODEL=openrouter/free` routes each request to a free model. You can also pin a specific free model such as `meta/muse-ember-1.1:free` or `google/gemma-4-31b-it:free`.
 * `AZURE_OPENAI_EMBEDDING_DEPLOYMENT` is optional and used for semantic scoring when present.
 * Token and cost values in API responses are estimates. Update the `*_COST_PER_1M` rates to match your provider contract.
+* OpenRouter returns the exact cost for each call. Free models report `$0`, even if the optional `OPENROUTER_*_COST_PER_1M` rates are set.
 * The displayed usage covers the generation request: job-description analysis, resume optimization, and the optional cover letter. Resume upload parsing is a separate request and is not included in that total.
 * Set `include_cover_letter: true` in a generate request to also produce a cover letter and cover-letter PDF.
 
@@ -188,7 +197,6 @@ Supported platforms currently include:
 * Gemini support
 * Additional LLM providers
 * Bring Your Own API Key (BYOK)
-* OpenRouter integration
 * Extension enhancements
 * More automated tests for the resume pipeline
 

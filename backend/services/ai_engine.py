@@ -5,6 +5,7 @@ Handles resume extraction, JD analysis, and optimization.
 Provider priority (automatic fallback):
   1. Azure OpenAI  (primary)
   2. Mistral AI    (fallback when Azure quota is exhausted / unavailable)
+  3. OpenRouter    (free-model fallback, e.g. openrouter/free at $0)
 
 Maintenance mode:
   Set  MAINTENANCE_MODE=true  in .env to serve the maintenance page
@@ -54,6 +55,10 @@ AZURE_INPUT_COST_PER_1M = _env_float("AZURE_INPUT_COST_PER_1M", 0.15)
 AZURE_OUTPUT_COST_PER_1M = _env_float("AZURE_OUTPUT_COST_PER_1M", 0.60)
 MISTRAL_INPUT_COST_PER_1M = _env_float("MISTRAL_INPUT_COST_PER_1M", 0.10)
 MISTRAL_OUTPUT_COST_PER_1M = _env_float("MISTRAL_OUTPUT_COST_PER_1M", 0.30)
+# OpenRouter free models cost $0. Paid models report the real cost in the API
+# response, which is preferred over these fallback rates.
+OPENROUTER_INPUT_COST_PER_1M = _env_float("OPENROUTER_INPUT_COST_PER_1M", 0.0)
+OPENROUTER_OUTPUT_COST_PER_1M = _env_float("OPENROUTER_OUTPUT_COST_PER_1M", 0.0)
 
 _llm_usage: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
     "resumeai_llm_usage", default=None
@@ -85,6 +90,8 @@ def _rates_for(provider: str) -> tuple[float, float]:
         return AZURE_INPUT_COST_PER_1M, AZURE_OUTPUT_COST_PER_1M
     if provider == "mistral":
         return MISTRAL_INPUT_COST_PER_1M, MISTRAL_OUTPUT_COST_PER_1M
+    if provider == "openrouter":
+        return OPENROUTER_INPUT_COST_PER_1M, OPENROUTER_OUTPUT_COST_PER_1M
     return 0.0, 0.0
 
 
@@ -93,6 +100,7 @@ def _record_usage(
     model: str | None,
     prompt_tokens: int | None,
     completion_tokens: int | None,
+    cost_usd: float | None = None,
 ) -> None:
     usage = _llm_usage.get()
     if usage is None:
@@ -105,8 +113,15 @@ def _record_usage(
         prompt = completion = 0
     total = prompt + completion
 
-    input_rate, output_rate = _rates_for(provider)
-    cost = (prompt * input_rate + completion * output_rate) / 1_000_000
+    if cost_usd is None:
+        input_rate, output_rate = _rates_for(provider)
+        cost = (prompt * input_rate + completion * output_rate) / 1_000_000
+    else:
+        # Providers that bill per request (OpenRouter) return an exact cost.
+        try:
+            cost = max(0.0, float(cost_usd))
+        except (TypeError, ValueError):
+            cost = 0.0
 
     usage["calls"] += 1
     usage["prompt_tokens"] += prompt
@@ -159,6 +174,22 @@ MISTRAL_MODEL    = os.getenv("MISTRAL_MODEL", "mistral-small-latest")
 MISTRAL_ENDPOINT = "https://api.mistral.ai/v1/chat/completions"
 
 _mistral_available: bool = bool(MISTRAL_API_KEY)
+
+# ── OpenRouter (free models, OpenAI-compatible) ──────────────────────────────
+# OpenRouter aggregates many models behind one OpenAI-compatible endpoint.
+# Models with a :free suffix cost $0, and the "openrouter/free" router picks a
+# free model per request. Create a key at https://openrouter.ai/keys
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
+OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "").strip() or "openrouter/free"
+OPENROUTER_ENDPOINT = (
+    os.getenv("OPENROUTER_ENDPOINT", "").strip()
+    or "https://openrouter.ai/api/v1/chat/completions"
+)
+# Optional attribution headers shown on the OpenRouter dashboard.
+OPENROUTER_APP_URL = os.getenv("OPENROUTER_APP_URL", "").strip()
+OPENROUTER_APP_TITLE = os.getenv("OPENROUTER_APP_TITLE", "ResumeAI").strip()
+
+_openrouter_available: bool = bool(OPENROUTER_API_KEY)
 
 # ── Provider mode ─────────────────────────────────────────────────────────────
 # AI_PROVIDER controls which LLM is used:
@@ -244,116 +275,206 @@ async def _call_azure(system_prompt: str, user_prompt: str, temperature: Optiona
     return response.choices[0].message.content
 
 
+async def _call_openrouter(
+    system_prompt: str,
+    user_prompt: str,
+    temperature: Optional[float] = 0.1,
+) -> str:
+    """Call OpenRouter's OpenAI-compatible endpoint, including free models."""
+    if not OPENROUTER_API_KEY:
+        raise RuntimeError("OpenRouter API key not configured.")
+
+    payload = {
+        "model": OPENROUTER_MODEL,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "max_tokens": LLM_MAX_TOKENS,
+        "response_format": {"type": "json_object"},
+    }
+    if temperature is not None:
+        payload["temperature"] = temperature
+
+    headers = {
+        "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+        "Content-Type": "application/json",
+        "X-OpenRouter-Title": OPENROUTER_APP_TITLE,
+    }
+    if OPENROUTER_APP_URL:
+        headers["HTTP-Referer"] = OPENROUTER_APP_URL
+
+    async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=10.0)) as client:
+        resp = await client.post(OPENROUTER_ENDPOINT, json=payload, headers=headers)
+        if resp.status_code in (400, 422):
+            # Not every free model supports response_format. Retry as plain chat
+            # and let _load_llm_json handle the JSON parsing tolerance.
+            try:
+                error_text = json.dumps(resp.json()).lower()
+            except (ValueError, TypeError):
+                error_text = (resp.text or "").lower()
+            if "response_format" in error_text or "structured" in error_text:
+                retry_payload = {
+                    key: value
+                    for key, value in payload.items()
+                    if key != "response_format"
+                }
+                resp = await client.post(
+                    OPENROUTER_ENDPOINT, json=retry_payload, headers=headers
+                )
+        resp.raise_for_status()
+        data = resp.json()
+
+    if data.get("error"):
+        error = data["error"]
+        message = error.get("message") if isinstance(error, dict) else str(error)
+        raise RuntimeError(f"OpenRouter error: {message}")
+
+    choices = data.get("choices") or []
+    message = (choices[0].get("message") if choices else None) or {}
+    content = message.get("content")
+    if isinstance(content, list):
+        content = "".join(
+            part.get("text", "") for part in content if isinstance(part, dict)
+        )
+    content = (content or "").strip()
+    if not content:
+        raise ValueError("OpenRouter returned an empty response.")
+
+    usage = data.get("usage") or {}
+    _record_usage(
+        "openrouter",
+        data.get("model") or OPENROUTER_MODEL,
+        usage.get("prompt_tokens"),
+        usage.get("completion_tokens"),
+        cost_usd=usage.get("cost"),
+    )
+    return content
+
+
+# ── Provider routing ─────────────────────────────────────────────────────────
+_PROVIDER_LABELS = {
+    "azure": "Azure OpenAI",
+    "mistral": "Mistral",
+    "openrouter": "OpenRouter",
+}
+
+
+def _provider_available(provider: str) -> bool:
+    if provider == "azure":
+        return AZURE_CONFIGURED
+    if provider == "mistral":
+        return _mistral_available
+    if provider == "openrouter":
+        return _openrouter_available
+    return False
+
+
+def _provider_model(provider: str) -> str | None:
+    if provider == "azure":
+        return AZURE_DEPLOYMENT
+    if provider == "mistral":
+        return MISTRAL_MODEL
+    if provider == "openrouter":
+        return OPENROUTER_MODEL
+    return None
+
+
+def _provider_chain() -> list[str]:
+    """Resolve AI_PROVIDER into the ordered list of providers to try."""
+    if AI_PROVIDER == "azure":
+        return ["azure"]
+    if AI_PROVIDER == "mistral":
+        return ["mistral"]
+    if AI_PROVIDER in ("openrouter", "openrouter_free", "free"):
+        return ["openrouter"]
+    # azure_fallback (default): try every configured provider in order.
+    return ["azure", "mistral", "openrouter"]
+
+
+async def _call_provider(
+    provider: str,
+    system_prompt: str,
+    user_prompt: str,
+    temperature: Optional[float],
+) -> str:
+    if provider == "azure":
+        return await _call_azure(system_prompt, user_prompt, temperature)
+    if provider == "mistral":
+        return await _call_mistral(system_prompt, user_prompt, temperature=temperature)
+    if provider == "openrouter":
+        return await _call_openrouter(system_prompt, user_prompt, temperature=temperature)
+    raise RuntimeError(f"Unknown AI provider: {provider}")
+
+
 async def _call_llm(system_prompt: str, user_prompt: str, temperature: Optional[float] = 0.1) -> str:
     """
     Unified LLM caller — behaviour is controlled by AI_PROVIDER in .env:
-      mistral          → Mistral only
       azure            → Azure only
-      azure_fallback   → Azure first, Mistral on quota/errors (default)
+      mistral          → Mistral only
+      openrouter       → OpenRouter only (free models: openrouter/free)
+      azure_fallback   → Azure, then Mistral, then OpenRouter (default)
     """
-    provider = AI_PROVIDER
     logger = get_logger("resumeai.ai")
+    chain = _provider_chain()
 
-    # ── Mistral-only mode ────────────────────────────────────────────────────
-    if provider == "mistral":
-        if not _mistral_available:
-            raise RuntimeError(
-                "AI_PROVIDER=mistral but MISTRAL_API_KEY is not set in .env."
-            )
-        log_event(
-            logger,
-            "llm_call_started",
-            provider="mistral",
-            model=MISTRAL_MODEL,
-            prompt_version=PROMPT_VERSION,
-            temperature=temperature,
-        )
-        result = await _call_mistral(system_prompt, user_prompt, temperature=temperature)
-        set_llm_metadata("mistral", MISTRAL_MODEL)
-        log_event(logger, "llm_call_succeeded", provider="mistral", model=MISTRAL_MODEL, prompt_version=PROMPT_VERSION)
-        return result
-
-    # ── Azure-only mode ───────────────────────────────────────────────────────
-    if provider == "azure":
-        log_event(
-            logger,
-            "llm_call_started",
-            provider="azure",
-            model=AZURE_DEPLOYMENT,
-            prompt_version=PROMPT_VERSION,
-            temperature=temperature,
-        )
-        result = await _call_azure(system_prompt, user_prompt, temperature)
-        set_llm_metadata("azure", AZURE_DEPLOYMENT)
-        log_event(logger, "llm_call_succeeded", provider="azure", model=AZURE_DEPLOYMENT, prompt_version=PROMPT_VERSION)
-        return result
-
-    # ── Azure-with-Mistral-fallback mode (default) ────────────────────────────
-    if AZURE_CONFIGURED:
-        log_event(
-            logger,
-            "llm_call_started",
-            provider="azure",
-            model=AZURE_DEPLOYMENT,
-            prompt_version=PROMPT_VERSION,
-            temperature=temperature,
-            fallback_enabled=True,
-        )
-        try:
-            result = await _call_azure(system_prompt, user_prompt, temperature)
-            set_llm_metadata("azure", AZURE_DEPLOYMENT)
-            log_event(logger, "llm_call_succeeded", provider="azure", model=AZURE_DEPLOYMENT, prompt_version=PROMPT_VERSION)
-            return result
-        except (RateLimitError, APIStatusError) as azure_err:
-            log_event(
-                logger,
-                "llm_provider_failed",
-                provider="azure",
-                model=AZURE_DEPLOYMENT,
-                prompt_version=PROMPT_VERSION,
-                error_type=azure_err.__class__.__name__,
-            )
-        except Exception as azure_err:
-            log_event(
-                logger,
-                "llm_provider_failed",
-                provider="azure",
-                model=AZURE_DEPLOYMENT,
-                prompt_version=PROMPT_VERSION,
-                error_type=azure_err.__class__.__name__,
-            )
-    else:
-        # Skip a guaranteed-to-fail network call when Azure was never configured.
+    available = [provider for provider in chain if _provider_available(provider)]
+    for skipped in (provider for provider in chain if provider not in available):
         log_event(
             logger,
             "llm_provider_skipped",
-            provider="azure",
+            provider=skipped,
             prompt_version=PROMPT_VERSION,
-            reason="azure_not_configured",
+            reason=f"{skipped}_not_configured",
         )
 
-    if not _mistral_available:
+    if not available:
         raise RuntimeError(
-            "No AI provider is configured. Add Azure OpenAI credentials or "
-            "MISTRAL_API_KEY to backend/.env."
+            "No AI provider is configured. Add Azure OpenAI credentials, "
+            "MISTRAL_API_KEY, or OPENROUTER_API_KEY to backend/.env."
         )
-    try:
-        result = await _call_mistral(system_prompt, user_prompt, temperature=temperature)
-        set_llm_metadata("mistral", MISTRAL_MODEL)
-        log_event(logger, "llm_call_succeeded", provider="mistral", model=MISTRAL_MODEL, prompt_version=PROMPT_VERSION, fallback_from="azure")
-        return result
-    except Exception as mistral_err:
+
+    last_provider: str | None = None
+    last_error: Exception | None = None
+
+    for index, provider in enumerate(available):
+        model = _provider_model(provider)
         log_event(
             logger,
-            "llm_provider_failed",
-            provider="mistral",
-            model=MISTRAL_MODEL,
+            "llm_call_started",
+            provider=provider,
+            model=model,
             prompt_version=PROMPT_VERSION,
-            error_type=mistral_err.__class__.__name__,
+            temperature=temperature,
+            fallback_enabled=index > 0,
         )
-        raise RuntimeError(
-            f"Both providers failed. Last Mistral error: {mistral_err}"
+        try:
+            result = await _call_provider(provider, system_prompt, user_prompt, temperature)
+        except Exception as provider_err:
+            last_provider, last_error = provider, provider_err
+            log_event(
+                logger,
+                "llm_provider_failed",
+                provider=provider,
+                model=model,
+                prompt_version=PROMPT_VERSION,
+                error_type=provider_err.__class__.__name__,
+            )
+            continue
+
+        set_llm_metadata(provider, model)
+        log_event(
+            logger,
+            "llm_call_succeeded",
+            provider=provider,
+            model=model,
+            prompt_version=PROMPT_VERSION,
+            fallback_from=available[index - 1] if index else None,
         )
+        return result
+
+    label = _PROVIDER_LABELS.get(last_provider or "", last_provider or "unknown")
+    raise RuntimeError(f"All configured AI providers failed. Last {label} error: {last_error}")
 
 
 # ── Cache helpers ─────────────────────────────────────────────────────────────
