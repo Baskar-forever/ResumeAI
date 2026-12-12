@@ -85,6 +85,8 @@ class OptimizedResult(BaseModel):
     suggestions: list[str] = Field(default_factory=list, description="Additional improvement suggestions")
     clarifying_questions: list[str] = Field(default_factory=list, description="Questions needed to avoid inventing missing facts")
     diff_explanation: str = Field("", description="Explanation of improvements made")
+    omitted_skills: list[str] = Field(default_factory=list, description="Skills removed because the resume and notes did not support them")
+    truthfulness_notes: list[str] = Field(default_factory=list, description="Fields restored or claims removed to keep the resume truthful")
 
 
 class KeywordMatchItem(BaseModel):
@@ -110,6 +112,7 @@ class HallucinationDetection(BaseModel):
     hallucination_detected: bool = False
     added_skills: list[str] = Field(default_factory=list)
     added_metrics: list[str] = Field(default_factory=list, description="Numbers in the tailored resume not found in the original or user context")
+    unsupported_skill_mentions: list[str] = Field(default_factory=list, description="Job skills mentioned in the tailored resume without evidence in the original resume or notes")
     risk_level: str = Field("low", description="low | medium | high")
 
 class ExperienceAnalysis(BaseModel):
@@ -208,6 +211,7 @@ class GenerateRequest(BaseModel):
     template_id: str = Field("classic", description="Template ID: classic, modern, developer, or custom")
     custom_html: Optional[str] = Field(None, max_length=200000, description="Custom HTML template from AI cloner")
     user_context: Optional[str] = Field(None, max_length=20000, description="User-provided clarifications, links, or evidence for optimization")
+    confirmed_skills: list[str] = Field(default_factory=list, max_length=50, description="Skills the candidate explicitly confirmed they have")
     project_link_mappings: dict[str, str] = Field(default_factory=dict, description="Map project name to URL")
     include_cover_letter: bool = Field(False, description="Also write a cover letter from the same resume facts")
 
@@ -223,6 +227,8 @@ class PreviewResponse(BaseModel):
     evaluation: EvaluationBreakdown
     changes: ChangeSummary
     optimized_resume: ResumeData
+    omitted_skills: list[str] = Field(default_factory=list, description="Skills left out because the resume and notes did not support them")
+    truthfulness_notes: list[str] = Field(default_factory=list, description="Changes made to prevent unsupported claims")
     ats_preflight: Optional[ATSPreflight] = None
     usage: Optional[LLMUsage] = None
     cover_letter: Optional[str] = None

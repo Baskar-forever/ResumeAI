@@ -7,7 +7,8 @@ ResumeAI is an AI-powered resume tailoring platform that helps job seekers adapt
 * Parses resumes from PDF, DOCX, TXT, or pasted text
 * Analyzes job descriptions for required and preferred skills
 * Asks clarifying questions before rewriting content
-* Tailors resume content with AI
+* Shows job skills your resume does not evidence and lets you confirm only the ones you actually have
+* Tailors resume content with AI while a truthfulness guard blocks unsupported skills from being added
 * Renders ATS-friendly resume templates
 * Generates PDF output with Playwright
 * Exports an editable DOCX copy of the tailored resume
@@ -17,6 +18,23 @@ ResumeAI is an AI-powered resume tailoring platform that helps job seekers adapt
 * Streams generation progress over SSE
 * Computes a fast match score without rewriting the resume
 * Supports a browser extension workflow for supported job sites
+
+## Truthfulness guard
+
+A job description is a list of what the employer wants, not proof of what the
+candidate knows. The optimizer therefore treats missing job skills as gaps,
+never as facts:
+
+* The evidence step lists required/preferred skills that are absent from the
+  resume. The candidate can tick only the ones they can defend in an interview.
+* `backend/services/skill_guard.py` filters the tailored `core_skills` against
+  the original resume, the candidate's notes, and those confirmations. A
+  requirement the candidate has no evidence for cannot be added by a model.
+* If a rewrite puts an unsupported skill into the summary or a project tech
+  stack, that field is restored to the original text.
+* Mentions inside bullets are flagged in the review panel instead of being
+  silently rewritten, so the candidate can remove or substantiate them.
+* Every omitted skill is returned as `omitted_skills` and shown in the UI.
 
 ## Tech Stack
 
@@ -37,6 +55,7 @@ ResumeAI is an AI-powered resume tailoring platform that helps job seekers adapt
 * `backend/services/ats_checker.py` - deterministic ATS preflight checks
 * `backend/services/template_engine.py` - template rendering
 * `backend/services/evaluator.py` - score and diff logic
+* `backend/services/skill_guard.py` - blocks unsupported skills and detects unverified claim mentions
 * `backend/services/observability.py` - structured request/LLM logging
 * `backend/models/schemas.py` - request and response models
 

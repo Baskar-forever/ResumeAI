@@ -20,6 +20,7 @@ from dotenv import load_dotenv
 from openai import AsyncAzureOpenAI
 
 from models.schemas import JDAnalysis, ResumeData
+from services import skill_guard
 
 load_dotenv()
 
@@ -733,6 +734,7 @@ def check_hallucination(
     original: ResumeData,
     optimized: ResumeData,
     context_text: str = "",
+    jd_analysis: JDAnalysis | None = None,
 ) -> dict[str, Any]:
     orig = set(_normalize_phrase(s) for s in original.core_skills if s)
     evidence_text = _collect_evidence_text(original) + " " + (context_text or "")
@@ -746,17 +748,29 @@ def check_hallucination(
     optimized_metrics = _metric_tokens(_collect_evidence_text(optimized))
     added_metrics = sorted(optimized_metrics - original_metrics)
 
-    if len(added) >= 5 or len(added_metrics) >= 3:
+    unsupported_mentions = (
+        skill_guard.unsupported_jd_skill_mentions(
+            original,
+            optimized,
+            jd_analysis,
+            user_context=context_text,
+        )
+        if jd_analysis is not None
+        else []
+    )
+
+    if len(added) >= 5 or len(added_metrics) >= 3 or len(unsupported_mentions) >= 3:
         risk = "high"
-    elif added or added_metrics:
+    elif added or added_metrics or unsupported_mentions:
         risk = "medium"
     else:
         risk = "low"
 
     return {
-        "hallucination_detected": bool(added or added_metrics),
+        "hallucination_detected": bool(added or added_metrics or unsupported_mentions),
         "added_skills": added,
         "added_metrics": added_metrics,
+        "unsupported_skill_mentions": unsupported_mentions,
         "risk_level": risk,
     }
 
@@ -805,7 +819,12 @@ async def compute_resume_evaluation(
     blended_real_score = int((opt_kw["score"] * 0.8) + (yoe_score * 0.2))
     blended_original_score = int((orig_kw["score"] * 0.8) + (yoe_score * 0.2))
     
-    hal = check_hallucination(original_resume, optimized_resume, context_text=user_context or "")
+    hal = check_hallucination(
+        original_resume,
+        optimized_resume,
+        context_text=user_context or "",
+        jd_analysis=jd_analysis,
+    )
     verified_skills, unsupported_skills = _verify_skills(optimized_resume)
 
     skill_support_ratio = len(verified_skills) / max(1, len(optimized_resume.core_skills))

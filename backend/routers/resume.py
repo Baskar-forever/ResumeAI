@@ -52,18 +52,33 @@ async def _build_generation_response(
     job_description: str,
     pdf_bytes: bytes | None = None,
     user_context: str | None = None,
+    confirmed_skills: list[str] | None = None,
     template_id: str | None = None,
     cover_letter: str | None = None,
     cover_letter_error: str | None = None,
     cover_letter_pdf_bytes: bytes | None = None,
     docx_bytes: bytes | None = None,
 ) -> dict:
+    evaluation_context = user_context or ""
+    if confirmed_skills:
+        confirmed_text = ", ".join(
+            skill.strip()
+            for skill in confirmed_skills[:50]
+            if isinstance(skill, str) and skill.strip() and len(skill) <= 80
+        )
+        if confirmed_text:
+            evaluation_context = (
+                f"{evaluation_context}\nConfirmed skills: {confirmed_text}"
+                if evaluation_context
+                else f"Confirmed skills: {confirmed_text}"
+            )
+
     evaluation = await evaluator.compute_resume_evaluation(
         original_resume,
         optimized.resume,
         jd_analysis,
         llm_score=optimized.match_score,
-        user_context=user_context or "",
+        user_context=evaluation_context,
     )
     jd_keywords = evaluator._dedupe_terms(
         jd_analysis.required_skills + jd_analysis.keywords + jd_analysis.expanded_keywords
@@ -87,6 +102,8 @@ async def _build_generation_response(
         "evaluation": evaluation,
         "changes": changes,
         "optimized_resume": optimized.resume.model_dump(),
+        "omitted_skills": optimized.omitted_skills,
+        "truthfulness_notes": optimized.truthfulness_notes,
     }
 
     try:
@@ -144,11 +161,11 @@ async def resume_questions(request: GenerateRequest):
     This lets the UI collect evidence before the optimizer rewrites bullets.
     """
     try:
-        questions = await ai_engine.build_clarifying_questions_for_job(
+        return await ai_engine.build_pre_generation_checks(
             request.resume_data,
             request.job_description,
+            request.user_context,
         )
-        return {"clarifying_questions": questions}
     except Exception as e:
         raise HTTPException(500, f"Question generation failed: {str(e)}")
 
@@ -303,6 +320,7 @@ async def generate_resume(request: GenerateRequest):
             jd_analysis, 
             request.job_description,
             request.user_context,
+            request.confirmed_skills,
         )
         _log_stage(
             logger,
@@ -449,6 +467,7 @@ async def generate_resume(request: GenerateRequest):
         request.job_description,
         pdf_bytes=pdf_bytes,
         user_context=request.user_context,
+        confirmed_skills=request.confirmed_skills,
         template_id=request.template_id,
         cover_letter=cover_letter,
         cover_letter_error=cover_letter_error,
@@ -498,7 +517,11 @@ async def generate_resume_stream(request: GenerateRequest):
             )
             opt_start = perf_counter()
             optimized = await ai_engine.optimize_resume(
-                resume_with_links, jd_analysis, request.job_description, request.user_context
+                resume_with_links,
+                jd_analysis,
+                request.job_description,
+                request.user_context,
+                request.confirmed_skills,
             )
             _log_stage(
                 logger,
@@ -631,6 +654,7 @@ async def generate_resume_stream(request: GenerateRequest):
                 request.job_description,
                 pdf_bytes=pdf_bytes,
                 user_context=request.user_context,
+                confirmed_skills=request.confirmed_skills,
                 template_id=request.template_id,
                 cover_letter=cover_letter,
                 cover_letter_error=cover_letter_error,
@@ -721,7 +745,11 @@ async def preview_resume(request: GenerateRequest):
         jd_analysis = await ai_engine.analyze_job_description(request.job_description)
         resume_with_links = _apply_project_links(request.resume_data, request.project_link_mappings)
         optimized = await ai_engine.optimize_resume(
-            resume_with_links, jd_analysis, request.job_description, request.user_context
+            resume_with_links,
+            jd_analysis,
+            request.job_description,
+            request.user_context,
+            request.confirmed_skills,
         )
     except Exception as e:
         _log_stage(
@@ -758,6 +786,7 @@ async def preview_resume(request: GenerateRequest):
         jd_analysis,
         request.job_description,
         user_context=request.user_context,
+        confirmed_skills=request.confirmed_skills,
         template_id=request.template_id,
     )
     response_data["html"] = html

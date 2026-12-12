@@ -24,6 +24,7 @@ from dotenv import load_dotenv
 from models.schemas import ResumeData, JDAnalysis, OptimizedResult
 from typing import Optional
 import httpx
+from services import skill_guard
 from services.observability import get_logger, log_event, set_llm_metadata
 
 
@@ -543,6 +544,24 @@ def _list_of_strings(value) -> list[str]:
     return [item.strip() for item in value if isinstance(item, str) and item.strip()]
 
 
+def _dedupe_skill_strings(values: list[str]) -> list[str]:
+    """Deduplicate labels while treating known aliases as the same skill."""
+    deduped: list[str] = []
+    seen: set[tuple[str, ...]] = set()
+    for value in values:
+        if not isinstance(value, str):
+            continue
+        cleaned = value.strip()
+        if not cleaned:
+            continue
+        key = skill_guard.skill_key(cleaned)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(cleaned)
+    return deduped
+
+
 def _slugify(text: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
     return slug or "project"
@@ -924,9 +943,21 @@ Rules:
     return JDAnalysis(**data)
 
 
-async def build_clarifying_questions_for_job(resume_data: ResumeData, job_description: str) -> list[str]:
+async def build_pre_generation_checks(
+    resume_data: ResumeData,
+    job_description: str,
+    user_context: str | None = None,
+) -> dict[str, list[str]]:
+    """One JD analysis for both clarifying questions and skill gaps."""
     jd_analysis = await analyze_job_description(job_description)
-    return _build_clarifying_questions(resume_data, jd_analysis)
+    return {
+        "clarifying_questions": _build_clarifying_questions(
+            resume_data, jd_analysis, user_context
+        ),
+        "skill_gaps": skill_guard.find_skill_gaps(
+            resume_data, jd_analysis, user_context
+        ),
+    }
 
 
 async def optimize_resume(
@@ -934,6 +965,7 @@ async def optimize_resume(
     jd_analysis: JDAnalysis,
     job_description: str,
     user_context: str | None = None,
+    confirmed_skills: list[str] | None = None,
 ) -> OptimizedResult:
     system_prompt = """You are an expert resume optimizer. Tailor a resume to perfectly match a specific job description.
 
@@ -943,11 +975,13 @@ Rules:
 - Never remove an experience bullet unless you replace it with another truthful bullet for the same role
 - If you cannot improve a role safely, preserve the original bullets exactly
 - Use ACTION VERBS (Led, Developed, Implemented, Optimized)
-- INCORPORATE JD keywords naturally
-- REORDER core_skills to front-load JD-relevant skills
-- ADAPT profile_summary for this role
+- You may REORDER or TRIM core_skills, but you may NOT ADD a skill unless it appears in the original resume, the user's notes, or the confirmed-skills list
+- INCORPORATE a JD keyword only where it describes work already evidenced in the resume or user notes
+- If the job requires a skill the candidate has no evidence for, put it in missing_keywords and suggestions. NEVER write it into core_skills, the profile summary, a bullet, or a project
+- Confirmed skills were explicitly verified by the candidate. You may list them in core_skills, but do not invent bullets or work history for them unless the resume or notes show where they were used
+- ADAPT profile_summary for this role without adding unsupported tools, technologies, or certifications
 - Preserve any provided project links and do not drop them from key_projects
-- Do NOT fabricate experience or skills
+- Do NOT fabricate experience, skills, employers, tools, or technologies
 - Do NOT invent numbers, percentages, conversion rates, accuracy values, deployment claims, GitHub links, or business impact unless they already appear in the resume or are explicitly provided by the user
 - If a bullet would be stronger with a metric, ask for clarification instead of making up a number
 - Keep all factual info (dates, company names) UNCHANGED
@@ -972,6 +1006,12 @@ Output ONLY valid JSON."""
     resume_json      = resume_data.model_dump_json()
     jd_analysis_json = jd_analysis.model_dump_json()
     user_context_text = user_context.strip() if isinstance(user_context, str) else ""
+    confirmed = [
+        skill
+        for skill in _dedupe_skill_strings(confirmed_skills or [])
+        if len(skill) <= 80
+    ][:50]
+    confirmed_text = ", ".join(confirmed) if confirmed else "None provided"
 
     user_prompt = f"""Resume Data:
 {resume_json}
@@ -985,13 +1025,55 @@ Raw Job Description:
 User Clarifications / Evidence:
 {user_context_text or "None provided"}
 
-Optimize this resume for the job."""
+Candidate-Confirmed Skills (the candidate explicitly says they have these):
+{confirmed_text}
+
+Optimize this resume for the job. Remember: job requirements without evidence belong in missing_keywords and suggestions, not in the resume."""
 
     data = _normalize_optimized_result_payload(await _call_llm_json(system_prompt, user_prompt))
     if not data["clarifying_questions"]:
         data["clarifying_questions"] = _build_clarifying_questions(resume_data, jd_analysis, user_context)
     optimized = OptimizedResult(**data)
     optimized.resume = _merge_original_experience_bullets(resume_data, optimized.resume)
+
+    # Hard truthfulness gate: a prompt is not an enforcement mechanism. Free
+    # models sometimes copy required JD skills into core_skills even when the
+    # candidate has never used them. Keep only what the candidate's own resume,
+    # notes, or explicit confirmations support.
+    jd_skills = [*jd_analysis.required_skills, *jd_analysis.preferred_skills]
+    allowed_text = skill_guard.collect_allowed_text(
+        resume_data,
+        user_context_text,
+        confirmed,
+        candidate_skills=jd_skills,
+    )
+    _, omitted = skill_guard.filter_unverified_skills(
+        optimized.resume,
+        allowed_text,
+        confirmed,
+        original_core_skills=resume_data.core_skills,
+    )
+    optimized.omitted_skills = _dedupe_skill_strings(omitted)
+    optimized.truthfulness_notes = skill_guard.revert_unsupported_skill_claims(
+        resume_data,
+        optimized.resume,
+        jd_analysis,
+        allowed_text,
+        extra_terms=optimized.omitted_skills,
+        trusted_skills=[*resume_data.core_skills, *confirmed],
+    )
+    if optimized.omitted_skills:
+        optimized.missing_keywords = _dedupe_skill_strings(
+            [*optimized.missing_keywords, *optimized.omitted_skills]
+        )
+        optimized.suggestions = _dedupe_skill_strings(
+            [
+                *optimized.suggestions,
+                "Only add the omitted skills if you have real experience with them; "
+                "otherwise use the job description to prepare for the gap.",
+            ]
+        )
+
     return optimized
 
 

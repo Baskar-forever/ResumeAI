@@ -42,6 +42,8 @@ const templateGrid = document.getElementById('template-grid');
 const btnNext3 = document.getElementById('btn-next-3');
 const btnNext4 = document.getElementById('btn-next-4');
 const clarifyingQuestionsStep = document.getElementById('clarifying-questions-step');
+const skillGapsWrapper = document.getElementById('skill-gaps-wrapper');
+const skillGapsStep = document.getElementById('skill-gaps-step');
 const projectLinksStep = document.getElementById('project-links-step');
 const userContextInput = document.getElementById('user-context-input');
 const btnDownload = document.getElementById('btn-download');
@@ -521,6 +523,7 @@ async function loadClarifyingQuestions() {
                 `).join('')
                 : '<p class="text-sm text-slate-500">No clarification questions were needed.</p>';
         }
+        renderSkillGaps(data.skill_gaps || []);
         renderProjectLinkInputs();
         updateView();
     } catch (error) {
@@ -528,9 +531,38 @@ async function loadClarifyingQuestions() {
         if (clarifyingQuestionsStep) {
             clarifyingQuestionsStep.innerHTML = '<p class="text-sm text-red-600">Could not load questions. You can still continue or go back and try again.</p>';
         }
+        renderSkillGaps([]);
     } finally {
         hideLoading();
     }
+}
+
+function renderSkillGaps(gaps) {
+    if (!skillGapsWrapper || !skillGapsStep) return;
+
+    const unique = [...new Set((gaps || []).filter(Boolean))];
+    if (!unique.length) {
+        skillGapsWrapper.classList.add('hidden');
+        skillGapsStep.innerHTML = '';
+        return;
+    }
+
+    skillGapsWrapper.classList.remove('hidden');
+    skillGapsStep.innerHTML = unique.map((skill, idx) => `
+        <label class="flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 cursor-pointer hover:border-slate-300 transition-colors">
+            <input type="checkbox" class="skill-gap-checkbox mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900" value="${escapeHtml(skill)}" id="skill-gap-${idx}">
+            <span>
+                <span class="block text-sm font-medium text-slate-900">${escapeHtml(skill)}</span>
+                <span class="block text-xs text-slate-500 mt-0.5">I have real experience with this</span>
+            </span>
+        </label>
+    `).join('');
+}
+
+function collectConfirmedSkills() {
+    return Array.from(document.querySelectorAll('.skill-gap-checkbox:checked'))
+        .map(input => input.value)
+        .filter(Boolean);
 }
 
 function renderProjectLinkInputs() {
@@ -753,6 +785,7 @@ btnNext4.addEventListener('click', async () => {
             job_description: jdInput.value,
             template_id: selectedTemplateId,
             user_context: userContextInput ? userContextInput.value : '',
+            confirmed_skills: collectConfirmedSkills(),
             project_link_mappings: collectProjectLinkMappings(),
             include_cover_letter: Boolean(includeCoverLetterInput && includeCoverLetterInput.checked)
         });
@@ -843,15 +876,27 @@ function renderReviewData(data) {
         if (hal.added_skills && hal.added_skills.length) {
             notes.push(`<strong>Skills to confirm:</strong> ${hal.added_skills.map(escapeHtml).join(', ')} — these were not found elsewhere in your evidence.`);
         }
+        const omitted = data.omitted_skills || [];
+        if (omitted.length) {
+            notes.push(`<strong>Left out (no evidence):</strong> ${omitted.map(escapeHtml).join(', ')} — these job requirements were not added because your resume and notes do not show them. If you have real experience, add evidence in your notes and regenerate.`);
+        }
         const unsupported = data.evaluation.unsupported_skills || [];
         if (unsupported.length) {
             const shown = unsupported.slice(0, 8).map(escapeHtml).join(', ');
             const more = unsupported.length > 8 ? ` and ${unsupported.length - 8} more` : '';
             notes.push(`<strong>Skills only listed:</strong> ${shown}${more} — add a bullet or project showing where you used each one.`);
         }
+        const mentions = hal.unsupported_skill_mentions || [];
+        if (mentions.length) {
+            notes.push(`<strong>Unsupported mentions:</strong> ${mentions.map(escapeHtml).join(', ')} — the AI mentioned these job requirements in your resume text without evidence. Remove them unless you can defend them in an interview.`);
+        }
         if (hal.added_metrics && hal.added_metrics.length) {
             notes.push(`<strong>Numbers to verify:</strong> ${hal.added_metrics.map(escapeHtml).join(', ')} — make sure you can defend each one in an interview.`);
         }
+        const truthfulnessNotes = data.truthfulness_notes || [];
+        truthfulnessNotes.forEach(note => {
+            notes.push(`<strong>Truth check:</strong> ${escapeHtml(note)}`);
+        });
         if (exp && exp.required_years > 0) {
             notes.push(`<strong>Experience check:</strong> ${exp.candidate_years} years detected vs ${exp.required_years} required by the job description.`);
         }
