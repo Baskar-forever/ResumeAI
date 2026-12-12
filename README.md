@@ -139,6 +139,11 @@ gunicorn main:app -k uvicorn.workers.UvicornWorker -w 2 -b 0.0.0.0:8000
 Keep the worker count low: each worker starts its own Chromium instance for PDF
 rendering, so memory grows quickly on small free-tier hosts.
 
+On Windows, PDF rendering runs on a dedicated Proactor thread inside each
+worker. That keeps `--reload` and `--workers` working, because uvicorn switches
+Windows to the Selector event loop in those modes and the Selector loop cannot
+launch Chromium's subprocess.
+
 ## API Endpoints
 
 ### Resume workflow
