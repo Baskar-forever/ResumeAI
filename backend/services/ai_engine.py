@@ -188,6 +188,13 @@ OPENROUTER_ENDPOINT = (
 # Optional attribution headers shown on the OpenRouter dashboard.
 OPENROUTER_APP_URL = os.getenv("OPENROUTER_APP_URL", "").strip()
 OPENROUTER_APP_TITLE = os.getenv("OPENROUTER_APP_TITLE", "ResumeAI").strip()
+# Reasoning models can spend the whole token budget thinking and return no
+# text, so reasoning is disabled by default. Set OPENROUTER_REASONING_ENABLED=true
+# to opt back in.
+OPENROUTER_REASONING_ENABLED = (
+    os.getenv("OPENROUTER_REASONING_ENABLED", "false").strip().lower()
+    in ("1", "true", "yes", "on")
+)
 
 _openrouter_available: bool = bool(OPENROUTER_API_KEY)
 
@@ -295,6 +302,8 @@ async def _call_openrouter(
     }
     if temperature is not None:
         payload["temperature"] = temperature
+    if not OPENROUTER_REASONING_ENABLED:
+        payload["reasoning"] = {"enabled": False, "exclude": True}
 
     headers = {
         "Authorization": f"Bearer {OPENROUTER_API_KEY}",
@@ -304,47 +313,67 @@ async def _call_openrouter(
     if OPENROUTER_APP_URL:
         headers["HTTP-Referer"] = OPENROUTER_APP_URL
 
-    async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=10.0)) as client:
-        resp = await client.post(OPENROUTER_ENDPOINT, json=payload, headers=headers)
-        if resp.status_code in (400, 422):
-            # Not every free model supports response_format. Retry as plain chat
-            # and let _load_llm_json handle the JSON parsing tolerance.
-            try:
-                error_text = json.dumps(resp.json()).lower()
-            except (ValueError, TypeError):
-                error_text = (resp.text or "").lower()
-            if "response_format" in error_text or "structured" in error_text:
-                retry_payload = {
-                    key: value
-                    for key, value in payload.items()
-                    if key != "response_format"
-                }
-                resp = await client.post(
-                    OPENROUTER_ENDPOINT, json=retry_payload, headers=headers
-                )
-        resp.raise_for_status()
-        data = resp.json()
+    async def attempt(body: dict) -> dict:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(120.0, connect=10.0)
+        ) as client:
+            resp = await client.post(OPENROUTER_ENDPOINT, json=body, headers=headers)
+            if resp.status_code in (400, 422):
+                # Free models vary in what they accept. Drop whichever optional
+                # field the provider rejected and try again.
+                try:
+                    error_text = json.dumps(resp.json()).lower()
+                except (ValueError, TypeError):
+                    error_text = (resp.text or "").lower()
+                retry_body = dict(body)
+                if "reasoning" in error_text:
+                    retry_body.pop("reasoning", None)
+                if "response_format" in error_text or "structured" in error_text:
+                    retry_body.pop("response_format", None)
+                if retry_body != body:
+                    resp = await client.post(
+                        OPENROUTER_ENDPOINT, json=retry_body, headers=headers
+                    )
+            resp.raise_for_status()
+            return resp.json()
 
-    if data.get("error"):
-        error = data["error"]
-        message = error.get("message") if isinstance(error, dict) else str(error)
-        raise RuntimeError(f"OpenRouter error: {message}")
+    def extract(data: dict) -> tuple[str, str]:
+        if data.get("error"):
+            error = data["error"]
+            message = error.get("message") if isinstance(error, dict) else str(error)
+            raise RuntimeError(f"OpenRouter error: {message}")
+        choices = data.get("choices") or []
+        message = (choices[0].get("message") if choices else None) or {}
+        content = message.get("content")
+        if isinstance(content, list):
+            content = "".join(
+                part.get("text", "") for part in content if isinstance(part, dict)
+            )
+        return (content or "").strip(), data.get("model") or OPENROUTER_MODEL
 
-    choices = data.get("choices") or []
-    message = (choices[0].get("message") if choices else None) or {}
-    content = message.get("content")
-    if isinstance(content, list):
-        content = "".join(
-            part.get("text", "") for part in content if isinstance(part, dict)
-        )
-    content = (content or "").strip()
+    data = await attempt(payload)
+    content, served_model = extract(data)
+
+    if not content:
+        # Some free models spend the entire budget on hidden reasoning and
+        # return no text. Retry once with a strategy that avoids that.
+        retry_payload = dict(payload)
+        if retry_payload.get("reasoning", {}).get("enabled") is not False:
+            retry_payload["reasoning"] = {"enabled": False, "exclude": True}
+        else:
+            retry_payload.pop("response_format", None)
+        if retry_payload != payload:
+            data = await attempt(retry_payload)
+            content, served_model = extract(data)
+
     if not content:
         raise ValueError("OpenRouter returned an empty response.")
 
+    # Only the final successful attempt is billed to this request's usage.
     usage = data.get("usage") or {}
     _record_usage(
         "openrouter",
-        data.get("model") or OPENROUTER_MODEL,
+        served_model,
         usage.get("prompt_tokens"),
         usage.get("completion_tokens"),
         cost_usd=usage.get("cost"),

@@ -67,6 +67,7 @@ MISTRAL_MODEL=mistral-small-latest
 # OpenRouter free models ($0). Create a key at https://openrouter.ai/keys
 OPENROUTER_API_KEY=
 OPENROUTER_MODEL=openrouter/free
+# OPENROUTER_REASONING_ENABLED=false
 # OPENROUTER_APP_URL=https://resumeai.works
 # OPENROUTER_APP_TITLE=ResumeAI
 
@@ -93,6 +94,7 @@ Notes:
 * `AI_PROVIDER=mistral` forces Mistral only.
 * `AI_PROVIDER=openrouter` forces OpenRouter only. `free` and `openrouter_free` are accepted aliases.
 * `OPENROUTER_MODEL=openrouter/free` routes each request to a free model. You can also pin a specific free model such as `meta/muse-ember-1.1:free` or `google/gemma-4-31b-it:free`.
+* OpenRouter reasoning is disabled by default (`OPENROUTER_REASONING_ENABLED=false`), because reasoning models can spend the entire token budget thinking and return no text. Set it to `true` to allow reasoning again; the app retries once without reasoning if a response comes back empty.
 * `AZURE_OPENAI_EMBEDDING_DEPLOYMENT` is optional and used for semantic scoring when present.
 * Token and cost values in API responses are estimates. Update the `*_COST_PER_1M` rates to match your provider contract.
 * OpenRouter returns the exact cost for each call. Free models report `$0`, even if the optional `OPENROUTER_*_COST_PER_1M` rates are set.
