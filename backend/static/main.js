@@ -13,6 +13,9 @@ let resumeInputMode = 'file'; // 'file' | 'paste' | 'saved'
 const SAVED_RESUME_KEY = 'resumeai_master_resume';
 const HISTORY_KEY = 'resumeHistory';
 const MODEL_STORAGE_KEY = 'resumeai_selected_model';
+const BYOK_STORAGE_KEY = 'resumeai_byok_v1';
+const BYOK_TTL_MS = 24 * 60 * 60 * 1000;
+const BYOK_PROVIDERS = ['openrouter', 'mistral', 'azure'];
 const MAX_HISTORY_ITEMS = 10;
 
 let modelCatalog = null;
@@ -21,6 +24,7 @@ let webgpuSupported = null;
 let webgpuCheckPromise = null;
 let localLLM = null;
 let cachedLocalJd = null; // { key, value }
+let byokExpiryTimer = null;
 
 const TEMPLATES = [
     { id: 'classic',      name: 'The Clean Classic', type: 'Professional',  color: 'bg-slate-100',  accent: '#111827' },
@@ -114,6 +118,327 @@ function safeStorageSet(key, value) {
     }
 }
 
+// --- Bring-your-own-key credentials (browser only, expire after 24 hours) ---
+function readByokStore() {
+    const empty = { version: 1, providers: {} };
+    const raw = safeStorageGet(BYOK_STORAGE_KEY);
+    if (!raw) return empty;
+    let parsed;
+    try {
+        parsed = JSON.parse(raw);
+    } catch {
+        safeStorageSet(BYOK_STORAGE_KEY, JSON.stringify(empty));
+        return empty;
+    }
+    const source = parsed && typeof parsed === 'object' && parsed.providers && typeof parsed.providers === 'object'
+        ? parsed.providers
+        : {};
+    const providers = {};
+    let changed = !parsed || parsed.version !== 1;
+    const now = Date.now();
+    BYOK_PROVIDERS.forEach((provider) => {
+        const entry = source[provider];
+        if (entry === undefined) return;
+        if (!entry || typeof entry !== 'object' || typeof entry.api_key !== 'string' || !entry.api_key.trim()) {
+            changed = true;
+            return;
+        }
+        const savedAt = Number(entry.saved_at) || 0;
+        if (!savedAt || now - savedAt >= BYOK_TTL_MS) {
+            changed = true;
+            return;
+        }
+        const cleaned = { api_key: entry.api_key.trim(), saved_at: savedAt };
+        if (typeof entry.model === 'string' && entry.model.trim()) cleaned.model = entry.model.trim();
+        if (provider === 'azure') {
+            cleaned.endpoint = typeof entry.endpoint === 'string' ? entry.endpoint.trim() : '';
+            cleaned.deployment = typeof entry.deployment === 'string' ? entry.deployment.trim() : '';
+            if (typeof entry.api_version === 'string' && entry.api_version.trim()) {
+                cleaned.api_version = entry.api_version.trim();
+            }
+        }
+        providers[provider] = cleaned;
+    });
+    if (changed) {
+        safeStorageSet(BYOK_STORAGE_KEY, JSON.stringify({ version: 1, providers }));
+    }
+    return { version: 1, providers };
+}
+
+function writeByokStore(store) {
+    return safeStorageSet(BYOK_STORAGE_KEY, JSON.stringify({
+        version: 1,
+        providers: (store && store.providers) || {},
+    }));
+}
+
+function getByokCredentials() {
+    const store = readByokStore();
+    const credentials = {};
+    BYOK_PROVIDERS.forEach((provider) => {
+        const entry = store.providers[provider];
+        if (!entry) return;
+        if (provider === 'azure') {
+            if (!entry.endpoint || !entry.deployment) return;
+            credentials.azure = {
+                api_key: entry.api_key,
+                endpoint: entry.endpoint,
+                deployment: entry.deployment,
+            };
+            if (entry.api_version) credentials.azure.api_version = entry.api_version;
+        } else {
+            credentials[provider] = { api_key: entry.api_key };
+            if (entry.model) credentials[provider].model = entry.model;
+        }
+    });
+    return Object.keys(credentials).length ? credentials : null;
+}
+
+function base64EncodeUtf8(text) {
+    const bytes = new TextEncoder().encode(text);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 1) {
+        binary += String.fromCharCode(bytes[i]);
+    }
+    return btoa(binary);
+}
+
+function getAICredentialsHeader() {
+    const credentials = getByokCredentials();
+    if (!credentials) return '';
+    try {
+        return base64EncodeUtf8(JSON.stringify(credentials));
+    } catch {
+        return '';
+    }
+}
+
+function withAICredentials(init = {}) {
+    const header = getAICredentialsHeader();
+    if (!header) return init;
+    const headers = new Headers(init.headers || {});
+    headers.set('X-AI-Credentials', header);
+    return { ...init, headers };
+}
+
+function azureEndpointLooksValid(endpoint) {
+    try {
+        const parsed = new URL(endpoint);
+        if (parsed.protocol !== 'https:') return false;
+        const host = parsed.hostname.toLowerCase();
+        return [
+            '.openai.azure.com',
+            '.cognitiveservices.azure.com',
+            '.services.ai.azure.com',
+            '.openai.azure.cn',
+            '.cognitiveservices.azure.cn',
+            '.openai.azure.us',
+            '.cognitiveservices.azure.us',
+        ].some((suffix) => host.endsWith(suffix));
+    } catch {
+        return false;
+    }
+}
+
+function formatByokRemaining(ms) {
+    const totalMinutes = Math.max(0, Math.ceil(ms / 60000));
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    if (hours > 0) return `${hours}h ${minutes}m`;
+    return `${minutes}m`;
+}
+
+function updateByokUI() {
+    const store = readByokStore();
+    const now = Date.now();
+    BYOK_PROVIDERS.forEach((provider) => {
+        const status = document.getElementById(`byok-${provider}-status`);
+        if (!status) return;
+        const entry = store.providers[provider];
+        if (entry) {
+            const remaining = entry.saved_at + BYOK_TTL_MS - now;
+            status.textContent = `Saved in this browser · expires in ${formatByokRemaining(remaining)}`;
+            status.className = 'text-[11px] font-medium text-emerald-600';
+        } else {
+            status.textContent = 'No key saved · keys expire after 24h';
+            status.className = 'text-[11px] text-slate-500';
+        }
+    });
+}
+
+function scheduleByokExpiry() {
+    if (byokExpiryTimer) clearTimeout(byokExpiryTimer);
+    const store = readByokStore();
+    const savedAt = Object.values(store.providers)
+        .map((entry) => Number(entry.saved_at) || 0)
+        .filter((value) => value > 0);
+    if (!savedAt.length) return;
+    const nextExpiry = Math.min(...savedAt) + BYOK_TTL_MS;
+    const delay = Math.max(1000, nextExpiry - Date.now() + 500);
+    byokExpiryTimer = setTimeout(async () => {
+        updateByokUI();
+        scheduleByokExpiry();
+        try {
+            await refreshModelCatalog();
+        } catch (err) {
+            console.warn('Model catalog refresh after key expiry failed:', err);
+        }
+    }, delay);
+}
+
+function openByokModal() {
+    const store = readByokStore();
+    const setValue = (id, value) => {
+        const el = document.getElementById(id);
+        if (el) el.value = value || '';
+    };
+    const or = store.providers.openrouter || {};
+    setValue('byok-openrouter-key', or.api_key);
+    setValue('byok-openrouter-model', or.model);
+    const mistral = store.providers.mistral || {};
+    setValue('byok-mistral-key', mistral.api_key);
+    setValue('byok-mistral-model', mistral.model);
+    const azure = store.providers.azure || {};
+    setValue('byok-azure-key', azure.api_key);
+    setValue('byok-azure-endpoint', azure.endpoint);
+    setValue('byok-azure-deployment', azure.deployment);
+    setValue('byok-azure-api-version', azure.api_version);
+    updateByokUI();
+    const modal = document.getElementById('byok-modal');
+    if (modal) modal.classList.remove('hidden');
+}
+
+function closeByokModal() {
+    const modal = document.getElementById('byok-modal');
+    if (modal) modal.classList.add('hidden');
+}
+
+async function refreshModelCatalog() {
+    const res = await fetch('/api/ai/models', withAICredentials());
+    if (!res.ok) throw new Error(await readErrorMessage(res));
+    const catalog = await res.json();
+    modelCatalog = catalog;
+    const models = Array.isArray(modelCatalog.models) ? modelCatalog.models : [];
+    const ids = new Set(models.map((m) => m.id));
+    const saved = safeStorageGet(MODEL_STORAGE_KEY);
+    if (selectedModelId && ids.has(selectedModelId)) {
+        // Keep the user's current selection across catalog refreshes.
+    } else if (saved && ids.has(saved)) {
+        selectedModelId = saved;
+    } else if (modelCatalog.default_model_id && ids.has(modelCatalog.default_model_id)) {
+        selectedModelId = modelCatalog.default_model_id;
+    } else if (models.length) {
+        selectedModelId = models[0].id;
+    } else {
+        selectedModelId = '';
+    }
+    populateModelSelects();
+    updateModelUI();
+    return catalog;
+}
+
+async function saveByokProvider(provider) {
+    const value = (id) => {
+        const el = document.getElementById(id);
+        return el ? el.value.trim() : '';
+    };
+    let entry;
+    if (provider === 'openrouter') {
+        const apiKey = value('byok-openrouter-key');
+        if (!apiKey) return alert('Enter your OpenRouter API key.');
+        entry = { api_key: apiKey };
+        const model = value('byok-openrouter-model');
+        if (model) entry.model = model;
+    } else if (provider === 'mistral') {
+        const apiKey = value('byok-mistral-key');
+        if (!apiKey) return alert('Enter your Mistral API key.');
+        entry = { api_key: apiKey };
+        const model = value('byok-mistral-model');
+        if (model) entry.model = model;
+    } else if (provider === 'azure') {
+        const apiKey = value('byok-azure-key');
+        const endpoint = value('byok-azure-endpoint');
+        const deployment = value('byok-azure-deployment');
+        if (!apiKey) return alert('Enter your Azure OpenAI API key.');
+        if (!azureEndpointLooksValid(endpoint)) {
+            return alert('Enter your Azure OpenAI endpoint as https://your-resource.openai.azure.com.');
+        }
+        if (!deployment) return alert('Enter your Azure OpenAI deployment name.');
+        entry = { api_key: apiKey, endpoint, deployment };
+        const apiVersion = value('byok-azure-api-version');
+        if (apiVersion) entry.api_version = apiVersion;
+    } else {
+        return;
+    }
+    entry.saved_at = Date.now();
+    const store = readByokStore();
+    store.providers[provider] = entry;
+    if (!writeByokStore(store)) {
+        return alert('Could not save the key in this browser. Storage may be blocked or full.');
+    }
+    updateByokUI();
+    scheduleByokExpiry();
+    try {
+        await refreshModelCatalog();
+    } catch (err) {
+        console.warn('Model catalog refresh after saving key failed:', err);
+    }
+}
+
+async function clearByokProvider(provider) {
+    const store = readByokStore();
+    delete store.providers[provider];
+    writeByokStore(store);
+    updateByokUI();
+    scheduleByokExpiry();
+    try {
+        await refreshModelCatalog();
+    } catch (err) {
+        console.warn('Model catalog refresh after clearing key failed:', err);
+    }
+}
+
+async function clearAllByok() {
+    writeByokStore({ version: 1, providers: {} });
+    ['openrouter', 'mistral', 'azure'].forEach((provider) => {
+        const keyInput = document.getElementById(`byok-${provider}-key`);
+        if (keyInput) keyInput.value = '';
+    });
+    updateByokUI();
+    scheduleByokExpiry();
+    try {
+        await refreshModelCatalog();
+    } catch (err) {
+        console.warn('Model catalog refresh after clearing keys failed:', err);
+    }
+}
+
+function initByokUI() {
+    document.querySelectorAll('.btn-open-byok').forEach((btn) => {
+        btn.addEventListener('click', openByokModal);
+    });
+    const modal = document.getElementById('byok-modal');
+    if (modal) {
+        modal.querySelectorAll('[data-byok-close]').forEach((el) => {
+            el.addEventListener('click', closeByokModal);
+        });
+    }
+    const closeBtn = document.getElementById('byok-close');
+    if (closeBtn) closeBtn.addEventListener('click', closeByokModal);
+    BYOK_PROVIDERS.forEach((provider) => {
+        const saveBtn = document.getElementById(`byok-save-${provider}`);
+        if (saveBtn) saveBtn.addEventListener('click', () => saveByokProvider(provider));
+        const clearBtn = document.getElementById(`byok-clear-${provider}`);
+        if (clearBtn) clearBtn.addEventListener('click', () => clearByokProvider(provider));
+    });
+    const clearAllBtn = document.getElementById('byok-clear-all');
+    if (clearAllBtn) clearAllBtn.addEventListener('click', clearAllByok);
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') closeByokModal();
+    });
+    updateByokUI();
+}
+
 // --- AI model selector (server models + browser-local open-source models) ---
 const modelSelects = [
     document.getElementById('model-select'),
@@ -138,6 +463,7 @@ function formatModelOption(model) {
     } else {
         bits.push(model.cost || 'Server');
         if (model.location === 'server' && model.provider === 'local') bits.push('local server');
+        if (model.using_user_key) bits.push('your key');
         if (model.available === false) bits.push('rate-limited');
     }
     return `${model.label} — ${bits.join(' · ')}`;
@@ -149,7 +475,11 @@ function buildModelDetail(model) {
         const download = ((model.download_mb || 0) / 1000).toFixed(1);
         return `${model.provider_label} · ${model.cost} · private, runs on your laptop. ${model.description} Needs about ${gb} GB GPU memory and a one-time ~${download} GB download (cached in your browser afterwards). Requires WebGPU.`;
     }
-    const bits = [`${model.provider_label} · ${model.cost} · runs on our server`];
+    const bits = [
+        model.using_user_key
+            ? `${model.provider_label} · ${model.cost} · uses your own API key (stored in this browser, expires after 24h)`
+            : `${model.provider_label} · ${model.cost} · runs on our server`,
+    ];
     if (model.description) bits.push(model.description);
     if (model.context_window) bits.push(`${model.context_window.toLocaleString()}-token context.`);
     return bits.join(' ');
@@ -252,18 +582,10 @@ async function detectWebGPUSupport() {
 }
 
 async function initModelSelector() {
+    initByokUI();
     try {
-        const res = await fetch('/api/ai/models');
-        if (!res.ok) throw new Error(await readErrorMessage(res));
-        modelCatalog = await res.json();
-        const models = Array.isArray(modelCatalog.models) ? modelCatalog.models : [];
-        const ids = new Set(models.map((m) => m.id));
-        const saved = safeStorageGet(MODEL_STORAGE_KEY);
-        if (saved && ids.has(saved)) selectedModelId = saved;
-        else if (modelCatalog.default_model_id && ids.has(modelCatalog.default_model_id)) selectedModelId = modelCatalog.default_model_id;
-        else if (models.length) selectedModelId = models[0].id;
-        populateModelSelects();
-        updateModelUI();
+        await refreshModelCatalog();
+        scheduleByokExpiry();
         // Check WebGPU in the background so the selector stays fast.
         detectWebGPUSupport();
     } catch (err) {
@@ -307,11 +629,11 @@ async function runLocalPrompt(spec, options = {}) {
         throw new Error('WebGPU is not available in this browser. Use a recent desktop Chrome, Edge, or Safari 18+ with hardware acceleration, or pick a server model.');
     }
 
-    const promptRes = await fetch('/api/ai/prompts', {
+    const promptRes = await fetch('/api/ai/prompts', withAICredentials({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...spec, model_id: model.id, compact: true }),
-    });
+    }));
     if (!promptRes.ok) throw new Error(await readErrorMessage(promptRes));
     const prompt = await promptRes.json();
 
@@ -371,11 +693,11 @@ async function getLocalJdAnalysis(jdText, start = 25, end = 60) {
     );
     if (loadingDesc) loadingDesc.textContent = 'Checking the job analysis...';
     setLoadingProgress(Math.max(start, end - 4));
-    const res = await fetch('/api/resume/parse-jd', {
+    const res = await fetch('/api/resume/parse-jd', withAICredentials({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ llm_output: raw }),
-    });
+    }));
     if (!res.ok) throw new Error(await readErrorMessage(res));
     const data = await res.json();
     cachedLocalJd = { key, value: data.jd_analysis };
@@ -394,7 +716,7 @@ async function acquireRawResumeText() {
         formData.append('file', file);
     }
     formData.append('text_only', 'true');
-    const response = await fetch('/api/resume/upload', { method: 'POST', body: formData });
+    const response = await fetch('/api/resume/upload', withAICredentials({ method: 'POST', body: formData }));
     if (!response.ok) throw new Error(await readErrorMessage(response));
     const data = await response.json();
     const rawText = (data.raw_text || '').trim();
@@ -767,11 +1089,11 @@ btnNext1.addEventListener('click', async () => {
             if (loadingDesc) loadingDesc.textContent = 'Validating extracted resume data...';
             if (loadingTitle) loadingTitle.textContent = 'Extracting Resume...';
             setLoadingProgress(85);
-            const parseRes = await fetch('/api/resume/parse-result', {
+            const parseRes = await fetch('/api/resume/parse-result', withAICredentials({
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ raw_text: rawText, llm_output: extracted }),
-            });
+            }));
             if (!parseRes.ok) throw new Error(await readErrorMessage(parseRes));
             data = await parseRes.json();
         } else {
@@ -782,7 +1104,7 @@ btnNext1.addEventListener('click', async () => {
                 formData.append('file', fileInput.files[0]);
             }
             if (selectedModelId) formData.append('model_id', selectedModelId);
-            const response = await fetch('/api/resume/upload', { method: 'POST', body: formData });
+            const response = await fetch('/api/resume/upload', withAICredentials({ method: 'POST', body: formData }));
             if (!response.ok) throw new Error(await readErrorMessage(response));
             data = await response.json();
         }
@@ -845,11 +1167,11 @@ async function loadClarifyingQuestions() {
         } else if (selectedModelId) {
             payload.model_id = selectedModelId;
         }
-        const response = await fetch('/api/resume/questions', {
+        const response = await fetch('/api/resume/questions', withAICredentials({
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
-        });
+        }));
         if (!response.ok) throw new Error(await readErrorMessage(response));
         const data = await response.json();
         const questions = data.clarifying_questions || [];
@@ -1024,11 +1346,11 @@ btnNext3.addEventListener('click', () => {
 
 // --- Step 5: Generate with live progress ---
 async function postGenerate(payload) {
-    const response = await fetch('/api/resume/generate', {
+    const response = await fetch('/api/resume/generate', withAICredentials({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
-    });
+    }));
     if (!response.ok) throw new Error(await readErrorMessage(response));
     return response.json();
 }
@@ -1041,11 +1363,11 @@ async function generateWithProgress(payload, options = {}) {
 
     let response;
     try {
-        response = await fetch('/api/resume/generate/stream', {
+        response = await fetch('/api/resume/generate/stream', withAICredentials({
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
-        });
+        }));
     } catch (err) {
         return postGenerate(payload);
     }
@@ -1689,11 +2011,11 @@ document.getElementById('btn-run-match').addEventListener('click', async () => {
             if (loadingDesc) loadingDesc.textContent = 'Calculating your match score...';
             setLoadingProgress(85);
         }
-        const res = await fetch('/api/resume/match', {
+        const res = await fetch('/api/resume/match', withAICredentials({
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
-        });
+        }));
         if (!res.ok) throw new Error(await readErrorMessage(res));
         const data = await res.json();
 

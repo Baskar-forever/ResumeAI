@@ -119,6 +119,8 @@ def _split_models(raw: str | None) -> list[str]:
 
 
 def _status_for(provider: str) -> tuple[bool, str]:
+    if ai_engine.provider_credential_source(provider) == "user":
+        return True, ""
     remaining = ai_engine._provider_cooldown_remaining(provider)
     if remaining > 0:
         detail = ai_engine._provider_last_error.get(provider, "")
@@ -132,14 +134,28 @@ def _status_for(provider: str) -> tuple[bool, str]:
 
 def _server_models() -> list[dict]:
     models: list[dict] = []
+    request_creds = ai_engine.get_request_credentials() or {}
 
-    if ai_engine.OPENROUTER_API_KEY:
-        candidates = [ai_engine.OPENROUTER_MODEL] + _split_models(
-            os.getenv("OPENROUTER_EXTRA_MODELS", "")
-        )
+    openrouter_source = ai_engine.provider_credential_source("openrouter")
+    if openrouter_source != "none":
+        using_user_key = openrouter_source == "user"
+        user_creds = request_creds.get("openrouter") or {}
+        candidates = [
+            user_creds.get("model") if using_user_key else "",
+            ai_engine.OPENROUTER_MODEL,
+        ] + _split_models(os.getenv("OPENROUTER_EXTRA_MODELS", ""))
         available, reason = _status_for("openrouter")
-        for model in _split_models(",".join(candidates)):
+        for model in _split_models(",".join(str(c) for c in candidates if c)):
             is_free = model == "openrouter/free" or model.endswith(":free")
+            if using_user_key:
+                key_note = " Uses your own OpenRouter API key, stored only in this browser."
+            else:
+                key_note = " Uses the server's OpenRouter key."
+            description = (
+                "Free tier via OpenRouter. Shared free models can be rate-limited during busy periods."
+                if is_free
+                else "Paid model through OpenRouter. Uses your OpenRouter credits."
+            ) + key_note
             models.append({
                 "id": f"openrouter:{model}",
                 "provider": "openrouter",
@@ -155,19 +171,20 @@ def _server_models() -> list[dict]:
                 "context_window": None,
                 "speed": "Fast",
                 "quality": "Good",
-                "description": (
-                    "Free tier via OpenRouter. Shared free models can be rate-limited during busy periods."
-                    if is_free
-                    else "Paid model through OpenRouter. Uses your OpenRouter credits."
-                ),
+                "description": description.strip(),
                 "available": available,
                 "status": "ready" if available else "rate_limited",
                 "status_reason": reason,
+                "using_user_key": using_user_key,
+                "credential_source": openrouter_source,
             })
 
-    if ai_engine.MISTRAL_API_KEY:
+    mistral_source = ai_engine.provider_credential_source("mistral")
+    if mistral_source != "none":
+        using_user_key = mistral_source == "user"
+        user_creds = request_creds.get("mistral") or {}
+        model = (user_creds.get("model") if using_user_key else "") or ai_engine.MISTRAL_MODEL
         available, reason = _status_for("mistral")
-        model = ai_engine.MISTRAL_MODEL
         models.append({
             "id": f"mistral:{model}",
             "provider": "mistral",
@@ -183,15 +200,26 @@ def _server_models() -> list[dict]:
             "context_window": None,
             "speed": "Fast",
             "quality": "Good",
-            "description": "Mistral's hosted small model. Requires credits on the Mistral account.",
+            "description": (
+                "Mistral's hosted small model. Uses your own Mistral API key, stored only in this browser."
+                if using_user_key
+                else "Mistral's hosted small model. Requires credits on the Mistral account."
+            ),
             "available": available,
             "status": "ready" if available else "rate_limited",
             "status_reason": reason,
+            "using_user_key": using_user_key,
+            "credential_source": mistral_source,
         })
 
-    if ai_engine.AZURE_CONFIGURED:
+    azure_source = ai_engine.provider_credential_source("azure")
+    if azure_source != "none":
+        using_user_key = azure_source == "user"
+        user_creds = request_creds.get("azure") or {}
+        deployment = (
+            user_creds.get("deployment") if using_user_key else ""
+        ) or ai_engine.AZURE_DEPLOYMENT or "azure-openai"
         available, reason = _status_for("azure")
-        deployment = ai_engine.AZURE_DEPLOYMENT or "azure-openai"
         models.append({
             "id": f"azure:{deployment}",
             "provider": "azure",
@@ -207,10 +235,16 @@ def _server_models() -> list[dict]:
             "context_window": None,
             "speed": "Fast",
             "quality": "Strong",
-            "description": "Primary hosted Azure OpenAI deployment, if the endpoint is reachable.",
+            "description": (
+                "Your Azure OpenAI deployment. Uses your own Azure key and endpoint, stored only in this browser."
+                if using_user_key
+                else "Primary hosted Azure OpenAI deployment, if the endpoint is reachable."
+            ),
             "available": available,
             "status": "ready" if available else "rate_limited",
             "status_reason": reason,
+            "using_user_key": using_user_key,
+            "credential_source": azure_source,
         })
 
     if ai_engine.LOCAL_LLM_ENDPOINT:

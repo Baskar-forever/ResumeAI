@@ -8,7 +8,7 @@ import json
 import asyncio
 from contextlib import contextmanager
 from time import perf_counter
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException
+from fastapi import APIRouter, Request, UploadFile, File, Form, HTTPException
 from fastapi.responses import StreamingResponse
 from models.schemas import (
     GenerateRequest,
@@ -34,33 +34,46 @@ from services.observability import get_logger, log_event, categorize_error, get_
 router = APIRouter(prefix="/api/resume", tags=["resume"])
 
 
-@contextmanager
-def _use_request_model(model_id: str | None):
-    """Apply the UI-selected model to LLM calls inside this request."""
-    entry = None
-    token = None
-    if model_id:
-        try:
-            entry = model_registry.resolve_request_model(model_id)
-        except ValueError as exc:
-            raise HTTPException(400, str(exc))
-        token = ai_engine.set_model_override(entry["provider"], entry["model"])
+def _credentials_from_request(request: Request) -> dict:
     try:
-        yield entry
-    finally:
-        if token is not None:
-            ai_engine.reset_model_override(token)
+        return ai_engine.parse_credentials_header(request.headers.get("x-ai-credentials"))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
 
-async def _get_jd_analysis(request: GenerateRequest):
+@contextmanager
+def _use_request_model(model_id: str | None, credentials: dict | None = None):
+    """Apply the UI-selected model and any BYOK keys inside this request."""
+    entry = None
+    model_token = None
+    with ai_engine.use_request_credentials(credentials or None):
+        try:
+            if model_id:
+                try:
+                    entry = model_registry.resolve_request_model(model_id)
+                except ValueError as exc:
+                    raise HTTPException(400, str(exc))
+                model_token = ai_engine.set_model_override(entry["provider"], entry["model"])
+            yield entry
+        finally:
+            if model_token is not None:
+                ai_engine.reset_model_override(model_token)
+
+
+async def _get_jd_analysis(request: GenerateRequest, credentials: dict | None = None):
     """Use the client-provided JD analysis (browser-local models) or call the LLM."""
     if request.jd_analysis is not None:
         return request.jd_analysis
-    with _use_request_model(request.model_id):
+    with _use_request_model(request.model_id, credentials):
         return await ai_engine.analyze_job_description(request.job_description)
 
 
-async def _get_optimized_result(request: GenerateRequest, resume_with_links, jd_analysis):
+async def _get_optimized_result(
+    request: GenerateRequest,
+    resume_with_links,
+    jd_analysis,
+    credentials: dict | None = None,
+):
     """Finalize a browser-local optimizer result or run server-side optimization."""
     if request.optimized_result is not None:
         return ai_engine.build_optimized_result(
@@ -70,7 +83,7 @@ async def _get_optimized_result(request: GenerateRequest, resume_with_links, jd_
             user_context=request.user_context,
             confirmed_skills=request.confirmed_skills,
         )
-    with _use_request_model(request.model_id):
+    with _use_request_model(request.model_id, credentials):
         return await ai_engine.optimize_resume(
             resume_with_links,
             jd_analysis,
@@ -80,11 +93,16 @@ async def _get_optimized_result(request: GenerateRequest, resume_with_links, jd_
         )
 
 
-async def _get_cover_letter(request: GenerateRequest, resume_data, jd_analysis):
+async def _get_cover_letter(
+    request: GenerateRequest,
+    resume_data,
+    jd_analysis,
+    credentials: dict | None = None,
+):
     """Use a browser-local cover letter or ask the selected server model."""
     if request.cover_letter_text and request.cover_letter_text.strip():
         return request.cover_letter_text.strip()[:8000]
-    with _use_request_model(request.model_id):
+    with _use_request_model(request.model_id, credentials):
         return await ai_engine.generate_cover_letter(
             resume_data,
             jd_analysis,
@@ -233,13 +251,14 @@ def _sync_project_links(original_resume, optimized_resume, project_link_mappings
 
 
 @router.post("/questions")
-async def resume_questions(request: GenerateRequest):
+async def resume_questions(request: GenerateRequest, http_request: Request):
     """
     Return clarifying questions before resume generation.
     This lets the UI collect evidence before the optimizer rewrites bullets.
     """
+    credentials = _credentials_from_request(http_request)
     try:
-        with _use_request_model(request.model_id):
+        with _use_request_model(request.model_id, credentials):
             return await ai_engine.build_pre_generation_checks(
                 request.resume_data,
                 request.job_description,
@@ -274,6 +293,7 @@ async def parse_jd_result(request: ParseJDAnalysisRequest):
 
 @router.post("/upload", response_model=UploadResponse)
 async def upload_resume(
+    http_request: Request,
     file: UploadFile = File(None),
     text: str = Form(None),
     selected_model_id: str = Form(None, alias="model_id"),
@@ -282,6 +302,7 @@ async def upload_resume(
     """
     Upload a resume PDF/DOCX/TXT or paste text. Returns structured resume data.
     """
+    credentials = _credentials_from_request(http_request)
     if not file and not text:
         raise HTTPException(400, "Please upload a resume file or paste resume text.")
 
@@ -364,7 +385,7 @@ async def upload_resume(
     # Use AI to parse into structured format
     try:
         parse_start = perf_counter()
-        with _use_request_model(selected_model_id) as model_entry:
+        with _use_request_model(selected_model_id, credentials) as model_entry:
             if model_entry and model_entry.get("provider") == "browser":
                 raise HTTPException(
                     400,
@@ -394,11 +415,12 @@ async def upload_resume(
 
 
 @router.post("/generate", response_model=GenerateResponse)
-async def generate_resume(request: GenerateRequest):
+async def generate_resume(request: GenerateRequest, http_request: Request):
     """
     The main pipeline: optimize resume for JD, inject into template, generate PDF.
     This version is optimized for stability and correct data handling.
     """
+    credentials = _credentials_from_request(http_request)
     ai_engine.start_llm_usage()
     logger = get_logger("resumeai.resume")
     jd_tokens = _estimate_tokens(request.job_description)
@@ -407,7 +429,7 @@ async def generate_resume(request: GenerateRequest):
     # Step 1: Analyze the job description
     try:
         jd_start = perf_counter()
-        jd_analysis = await _get_jd_analysis(request)
+        jd_analysis = await _get_jd_analysis(request, credentials)
         _log_stage(
             logger,
             "jd_analysis_completed",
@@ -431,7 +453,9 @@ async def generate_resume(request: GenerateRequest):
     # We use request.resume_data which is already available from the upload step
     try:
         optimize_start = perf_counter()
-        optimized = await _get_optimized_result(request, resume_with_links, jd_analysis)
+        optimized = await _get_optimized_result(
+            request, resume_with_links, jd_analysis, credentials
+        )
         _log_stage(
             logger,
             "resume_optimization_completed",
@@ -498,7 +522,9 @@ async def generate_resume(request: GenerateRequest):
     if request.include_cover_letter:
         try:
             cover_start = perf_counter()
-            cover_letter = await _get_cover_letter(request, optimized.resume, jd_analysis)
+            cover_letter = await _get_cover_letter(
+                request, optimized.resume, jd_analysis, credentials
+            )
             _log_stage(
                 logger,
                 "cover_letter_completed",
@@ -571,11 +597,11 @@ async def generate_resume(request: GenerateRequest):
 
 
 @router.post("/generate/stream")
-async def generate_resume_stream(request: GenerateRequest):
+async def generate_resume_stream(request: GenerateRequest, http_request: Request):
     """
     Stream real generation progress events and finish with the generate result.
     """
-
+    credentials = _credentials_from_request(http_request)
     logger = get_logger("resumeai.resume")
     jd_tokens = _estimate_tokens(request.job_description)
 
@@ -591,7 +617,7 @@ async def generate_resume_stream(request: GenerateRequest):
                 },
             )
             jd_start = perf_counter()
-            jd_analysis = await _get_jd_analysis(request)
+            jd_analysis = await _get_jd_analysis(request, credentials)
             _log_stage(
                 logger,
                 "jd_analysis_completed",
@@ -610,7 +636,9 @@ async def generate_resume_stream(request: GenerateRequest):
                 },
             )
             opt_start = perf_counter()
-            optimized = await _get_optimized_result(request, resume_with_links, jd_analysis)
+            optimized = await _get_optimized_result(
+                request, resume_with_links, jd_analysis, credentials
+            )
             _log_stage(
                 logger,
                 "resume_optimization_completed",
@@ -635,7 +663,9 @@ async def generate_resume_stream(request: GenerateRequest):
                 )
                 try:
                     cover_start = perf_counter()
-                    cover_letter = await _get_cover_letter(request, optimized.resume, jd_analysis)
+                    cover_letter = await _get_cover_letter(
+                        request, optimized.resume, jd_analysis, credentials
+                    )
                     _log_stage(
                         logger,
                         "cover_letter_completed",
@@ -807,18 +837,21 @@ async def clone_layout(
 
 
 @router.post("/preview", response_model=PreviewResponse)
-async def preview_resume(request: GenerateRequest):
+async def preview_resume(request: GenerateRequest, http_request: Request):
     """
     Generate HTML preview without creating PDF.
     Faster for live preview in the browser.
     """
+    credentials = _credentials_from_request(http_request)
     ai_engine.start_llm_usage()
     logger = get_logger("resumeai.resume")
     # Analyze & optimize
     try:
-        jd_analysis = await _get_jd_analysis(request)
+        jd_analysis = await _get_jd_analysis(request, credentials)
         resume_with_links = _apply_project_links(request.resume_data, request.project_link_mappings)
-        optimized = await _get_optimized_result(request, resume_with_links, jd_analysis)
+        optimized = await _get_optimized_result(
+            request, resume_with_links, jd_analysis, credentials
+        )
     except Exception as e:
         _log_stage(
             logger,
@@ -861,13 +894,14 @@ async def preview_resume(request: GenerateRequest):
     return response_data
 
 @router.post("/match")
-async def match_resume(request: GenerateRequest):
+async def match_resume(request: GenerateRequest, http_request: Request):
     """Fast endpoint: Only calculates the match score without generating a PDF or rewriting."""
+    credentials = _credentials_from_request(http_request)
     ai_engine.start_llm_usage()
     logger = get_logger("resumeai.resume")
     try:
         # 1. Analyze the JD
-        jd_analysis = await _get_jd_analysis(request)
+        jd_analysis = await _get_jd_analysis(request, credentials)
         
         # 2. Evaluate the Master Resume against the JD (Pass original_resume for both)
         evaluation = await evaluator.compute_resume_evaluation(

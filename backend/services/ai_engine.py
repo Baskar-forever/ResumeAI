@@ -13,6 +13,8 @@ Maintenance mode:
 """
 
 import asyncio
+import base64
+import contextlib
 import json
 import os
 import hashlib
@@ -21,6 +23,7 @@ import re
 import time
 import contextvars
 from collections import OrderedDict
+from urllib.parse import urlparse
 from openai import AsyncAzureOpenAI, RateLimitError, APIStatusError
 from dotenv import load_dotenv
 from models.schemas import ResumeData, JDAnalysis, OptimizedResult
@@ -195,7 +198,8 @@ async def _post_provider_json(
                     cooldown = 600.0
                 else:
                     cooldown = max(20.0, min(120.0, _retry_delay_seconds(resp, 0) * 4))
-                _mark_provider_cooldown(provider, cooldown, detail)
+                if not _using_request_credentials(provider):
+                    _mark_provider_cooldown(provider, cooldown, detail)
                 raise AIProviderError(
                     provider,
                     f"{label} returned 429 Too Many Requests: {detail}",
@@ -216,8 +220,9 @@ async def _post_provider_json(
                     status_code=resp.status_code,
                 )
 
-            _provider_cooldown_until.pop(provider, None)
-            _provider_last_error.pop(provider, None)
+            if not _using_request_credentials(provider):
+                _provider_cooldown_until.pop(provider, None)
+                _provider_last_error.pop(provider, None)
             try:
                 return resp.json()
             except ValueError as exc:
@@ -409,6 +414,189 @@ LOCAL_LLM_MODEL = os.getenv("LOCAL_LLM_MODEL", "").strip() or os.getenv("OLLAMA_
 LOCAL_LLM_API_KEY = os.getenv("LOCAL_LLM_API_KEY", "").strip()
 _local_available: bool = bool(LOCAL_LLM_ENDPOINT)
 
+# ── Bring-your-own-key credentials (per request only) ────────────────────────
+# The browser stores user API keys locally for 24 hours and sends them with AI
+# requests. They are kept in this contextvar for the lifetime of one request
+# and are never written to disk, the database, or logs. Server .env keys remain
+# the fallback when a request does not include a user key.
+_request_credentials: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "resumeai_request_credentials", default=None
+)
+
+_AZURE_HOST_SUFFIXES = (
+    ".openai.azure.com",
+    ".cognitiveservices.azure.com",
+    ".services.ai.azure.com",
+    ".openai.azure.cn",
+    ".cognitiveservices.azure.cn",
+    ".openai.azure.us",
+    ".cognitiveservices.azure.us",
+)
+_MAX_CREDENTIAL_HEADER_BYTES = 16_384
+
+
+def _clean_credential_text(value, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    return value.strip()[:limit]
+
+
+def _normalize_azure_endpoint(value: str) -> str:
+    """Accept only Azure OpenAI HTTPS endpoints to avoid server-side SSRF."""
+    parsed = urlparse(value)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ValueError("Azure OpenAI endpoint must be an https:// URL.")
+    if parsed.username or parsed.password:
+        raise ValueError("Azure OpenAI endpoint must not include credentials.")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("Azure OpenAI endpoint has an invalid port.") from exc
+    if port not in (None, 443):
+        raise ValueError("Azure OpenAI endpoint must use the standard HTTPS port.")
+    host = parsed.hostname.lower()
+    if not any(host.endswith(suffix) for suffix in _AZURE_HOST_SUFFIXES):
+        raise ValueError(
+            "Azure OpenAI endpoint must be a Microsoft Azure host such as "
+            "https://your-resource.openai.azure.com."
+        )
+    return f"https://{host}"
+
+
+def normalize_request_credentials(raw: dict | None) -> dict:
+    """Validate browser-supplied provider keys. Unknown fields are dropped."""
+    if not isinstance(raw, dict):
+        return {}
+    cleaned: dict[str, dict] = {}
+
+    for provider in ("openrouter", "mistral", "azure"):
+        entry = raw.get(provider)
+        if not isinstance(entry, dict):
+            continue
+        api_key = _clean_credential_text(entry.get("api_key"), 4096)
+        if not api_key:
+            continue
+        if provider == "openrouter":
+            cleaned[provider] = {
+                "api_key": api_key,
+                "model": _clean_credential_text(entry.get("model"), 200) or OPENROUTER_MODEL,
+            }
+        elif provider == "mistral":
+            cleaned[provider] = {
+                "api_key": api_key,
+                "model": _clean_credential_text(entry.get("model"), 200) or MISTRAL_MODEL,
+            }
+        else:
+            endpoint = _clean_credential_text(entry.get("endpoint"), 500)
+            deployment = _clean_credential_text(entry.get("deployment"), 200)
+            if not endpoint:
+                raise ValueError("Azure OpenAI endpoint is required with your Azure key.")
+            if not deployment:
+                raise ValueError("Azure OpenAI deployment name is required with your Azure key.")
+            cleaned[provider] = {
+                "api_key": api_key,
+                "endpoint": _normalize_azure_endpoint(endpoint),
+                "deployment": deployment,
+                "api_version": _clean_credential_text(entry.get("api_version"), 50)
+                or os.getenv("AZURE_OPENAI_API_VERSION", "2024-12-01-preview"),
+            }
+    return cleaned
+
+
+def parse_credentials_header(raw: str | None) -> dict:
+    """Decode the X-AI-Credentials header (base64 JSON) into provider keys."""
+    if not raw:
+        return {}
+    raw = raw.strip()
+    if len(raw) > _MAX_CREDENTIAL_HEADER_BYTES:
+        raise ValueError("The AI credentials header is too large.")
+    try:
+        decoded = base64.b64decode(raw, validate=True).decode("utf-8")
+        payload = json.loads(decoded)
+    except Exception as exc:
+        raise ValueError("The AI credentials header is invalid.") from exc
+    return normalize_request_credentials(payload)
+
+
+@contextlib.contextmanager
+def use_request_credentials(credentials: dict | None):
+    """Bind user-supplied keys to the current request/task."""
+    token = _request_credentials.set(credentials or None)
+    try:
+        yield
+    finally:
+        _request_credentials.reset(token)
+
+
+def get_request_credentials() -> dict | None:
+    credentials = _request_credentials.get()
+    return dict(credentials) if credentials else None
+
+
+def _request_credential(provider: str) -> dict | None:
+    credentials = _request_credentials.get()
+    if not credentials:
+        return None
+    entry = credentials.get(provider)
+    return entry if isinstance(entry, dict) else None
+
+
+def _using_request_credentials(provider: str) -> bool:
+    entry = _request_credential(provider)
+    return bool(entry and entry.get("api_key"))
+
+
+def provider_credential_source(provider: str) -> str:
+    """Return 'user', 'server', or 'none' for a provider."""
+    if _using_request_credentials(provider):
+        return "user"
+    if _provider_configured(provider):
+        return "server"
+    return "none"
+
+
+def _openrouter_api_key() -> str:
+    entry = _request_credential("openrouter")
+    if entry and entry.get("api_key"):
+        return entry["api_key"]
+    return OPENROUTER_API_KEY
+
+
+def _mistral_api_key() -> str:
+    entry = _request_credential("mistral")
+    if entry and entry.get("api_key"):
+        return entry["api_key"]
+    return MISTRAL_API_KEY
+
+
+def _azure_api_key() -> str | None:
+    entry = _request_credential("azure")
+    if entry and entry.get("api_key"):
+        return entry["api_key"]
+    return AZURE_API_KEY
+
+
+def _azure_endpoint() -> str | None:
+    entry = _request_credential("azure")
+    if entry and entry.get("endpoint"):
+        return entry["endpoint"]
+    return AZURE_ENDPOINT
+
+
+def _azure_deployment() -> str | None:
+    entry = _request_credential("azure")
+    if entry and entry.get("deployment"):
+        return entry["deployment"]
+    return AZURE_DEPLOYMENT
+
+
+def _azure_api_version() -> str:
+    entry = _request_credential("azure")
+    if entry and entry.get("api_version"):
+        return entry["api_version"]
+    return os.getenv("AZURE_OPENAI_API_VERSION", "2024-12-01-preview")
+
+
 # ── Per-request model override ────────────────────────────────────────────────
 # Set from the request's model_id so the UI can pick any configured model.
 _model_override: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
@@ -448,11 +636,13 @@ PROMPT_VERSION = os.getenv("PROMPT_VERSION", "2026-06-30.1")
 # ── Updated Mistral Caller ──────────────────────────────────────────────────
 async def _call_mistral(system_prompt: str, user_prompt: str, temperature: Optional[float] = 0.1) -> str:
     """Call Mistral API using its OpenAI-compatible endpoint."""
-    if not MISTRAL_API_KEY:
+    api_key = _mistral_api_key()
+    if not api_key:
         raise RuntimeError("Mistral API key not configured.")
+    model = _provider_model("mistral") or MISTRAL_MODEL
 
     payload = {
-        "model": MISTRAL_MODEL,
+        "model": model,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user",   "content": user_prompt},
@@ -466,14 +656,14 @@ async def _call_mistral(system_prompt: str, user_prompt: str, temperature: Optio
         payload["temperature"] = temperature
 
     headers = {
-        "Authorization": f"Bearer {MISTRAL_API_KEY}",
+        "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
     data = await _post_provider_json("mistral", MISTRAL_ENDPOINT, payload, headers)
     usage = data.get("usage") or {}
     _record_usage(
         "mistral",
-        data.get("model") or MISTRAL_MODEL,
+        data.get("model") or model,
         usage.get("prompt_tokens"),
         usage.get("completion_tokens"),
     )
@@ -534,15 +724,18 @@ async def _call_local(
 
 # ── Updated Unified LLM Caller ───────────────────────────────────────────────
 async def _call_azure(system_prompt: str, user_prompt: str, temperature: Optional[float]) -> str:
-    """Call Azure OpenAI. Raises when Azure is not configured."""
-    if not AZURE_CONFIGURED:
+    """Call Azure OpenAI with the request's BYOK credentials or the server key."""
+    endpoint = _azure_endpoint()
+    api_key = _azure_api_key()
+    deployment = _provider_model("azure") or _azure_deployment()
+    if not (endpoint and api_key and deployment):
         raise RuntimeError(
             "Azure OpenAI is not configured. Set AZURE_OPENAI_ENDPOINT, "
-            "AZURE_OPENAI_API_KEY, and AZURE_OPENAI_DEPLOYMENT."
+            "AZURE_OPENAI_API_KEY, and AZURE_OPENAI_DEPLOYMENT, or add your "
+            "own Azure OpenAI key in the model selector."
         )
-    client = _get_azure_client()
     request_args = {
-        "model": AZURE_DEPLOYMENT,
+        "model": deployment,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user",   "content": user_prompt},
@@ -552,11 +745,22 @@ async def _call_azure(system_prompt: str, user_prompt: str, temperature: Optiona
     }
     if temperature is not None:
         request_args["temperature"] = temperature
-    response = await client.chat.completions.create(**request_args)
+    if _using_request_credentials("azure"):
+        # Build a one-request client so the user's key never enters the
+        # process-wide client cache and is released after this call.
+        async with AsyncAzureOpenAI(
+            api_version=_azure_api_version(),
+            azure_endpoint=endpoint,
+            api_key=api_key,
+        ) as client:
+            response = await client.chat.completions.create(**request_args)
+    else:
+        client = _get_azure_client()
+        response = await client.chat.completions.create(**request_args)
     usage = getattr(response, "usage", None)
     _record_usage(
         "azure",
-        AZURE_DEPLOYMENT,
+        deployment,
         getattr(usage, "prompt_tokens", 0),
         getattr(usage, "completion_tokens", 0),
     )
@@ -569,15 +773,12 @@ async def _call_openrouter(
     temperature: Optional[float] = 0.1,
 ) -> str:
     """Call OpenRouter's OpenAI-compatible endpoint, including free models."""
-    if not OPENROUTER_API_KEY:
+    api_key = _openrouter_api_key()
+    if not api_key:
         raise RuntimeError("OpenRouter API key not configured.")
 
-    override = _model_override.get()
-    model = (
-        override.get("model")
-        if override and override.get("provider") == "openrouter" and override.get("model")
-        else OPENROUTER_MODEL
-    )
+    model = _provider_model("openrouter") or OPENROUTER_MODEL
+
     payload = {
         "model": model,
         "messages": [
@@ -593,7 +794,7 @@ async def _call_openrouter(
         payload["reasoning"] = {"enabled": False, "exclude": True}
 
     headers = {
-        "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+        "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
         "X-OpenRouter-Title": OPENROUTER_APP_TITLE,
     }
@@ -650,30 +851,39 @@ async def _call_openrouter(
 # ── Provider routing ─────────────────────────────────────────────────────────
 def _provider_configured(provider: str) -> bool:
     if provider == "azure":
-        return AZURE_CONFIGURED
+        if _using_request_credentials("azure"):
+            return bool(_azure_endpoint() and _azure_api_key() and _azure_deployment())
+        return bool(AZURE_CONFIGURED)
     if provider == "mistral":
-        return _mistral_available
+        return bool(_mistral_api_key()) or _mistral_available
     if provider == "openrouter":
-        return _openrouter_available
+        return bool(_openrouter_api_key()) or _openrouter_available
     if provider == "local":
         return _local_available
     return False
 
 
 def _provider_available(provider: str) -> bool:
-    return _provider_configured(provider) and _provider_cooldown_remaining(provider) <= 0
+    if not _provider_configured(provider):
+        return False
+    # A user-supplied key has its own quota, so a server-wide cooldown from
+    # another user's 429 must not block it.
+    if _using_request_credentials(provider):
+        return True
+    return _provider_cooldown_remaining(provider) <= 0
 
 
 def _provider_model(provider: str) -> str | None:
     override = _model_override.get()
     if override and override.get("provider") == provider and override.get("model"):
         return override["model"]
+    credential = _request_credential(provider)
     if provider == "azure":
-        return AZURE_DEPLOYMENT
+        return _azure_deployment()
     if provider == "mistral":
-        return MISTRAL_MODEL
+        return (credential or {}).get("model") or MISTRAL_MODEL
     if provider == "openrouter":
-        return OPENROUTER_MODEL
+        return (credential or {}).get("model") or OPENROUTER_MODEL
     if provider == "local":
         return LOCAL_LLM_MODEL
     return None
@@ -718,13 +928,23 @@ def _friendly_provider_failure(provider: str | None, error: Exception | None) ->
     if status == 429:
         return (
             f"All configured AI providers failed. {label} is rate-limited (429 Too Many Requests). "
-            "Free tiers have daily and per-minute caps. Wait a few minutes, pick a different model "
-            "in the AI model selector, or run a local model in your browser."
+            "Free tiers have daily and per-minute caps. Wait a few minutes, add your own API key "
+            "in the AI model selector, pick a different model, or run a local model in your browser."
         )
     if status == 402:
         return (
             f"All configured AI providers failed. {label} has no available credits (402 Payment Required). "
-            "Add billing to that provider or pick a free/local model in the AI model selector."
+            "Add billing or your own API key for that provider, or pick a free/local model in the AI model selector."
+        )
+    if status in (401, 403):
+        key_hint = (
+            "your key under 'Use your own API key'"
+            if provider and _using_request_credentials(provider)
+            else "the server's API key"
+        )
+        return (
+            f"All configured AI providers failed. {label} rejected the API key "
+            f"({status} Unauthorized). Check {key_hint} or pick a different model in the AI model selector."
         )
     return f"All configured AI providers failed. Last {label} error: {detail}"
 
@@ -789,8 +1009,8 @@ async def _call_llm(system_prompt: str, user_prompt: str, temperature: Optional[
             label = _PROVIDER_LABELS.get(provider, provider)
             raise AIProviderError(
                 provider,
-                f"The selected model provider ({label}) is not configured on this server. "
-                "Pick another model in the AI model selector.",
+                f"The selected model provider ({label}) is not configured. "
+                "Add your own API key in the AI model settings or pick another model.",
             )
         raise AIProviderError(
             "none",
@@ -817,7 +1037,11 @@ async def _call_llm(system_prompt: str, user_prompt: str, temperature: Optional[
         except Exception as provider_err:
             last_provider, last_error = provider, provider_err
             status = getattr(provider_err, "status_code", None)
-            if status == 429 and _provider_cooldown_remaining(provider) <= 0:
+            if (
+                status == 429
+                and _provider_cooldown_remaining(provider) <= 0
+                and not _using_request_credentials(provider)
+            ):
                 _mark_provider_cooldown(provider, 60.0, str(provider_err))
             log_event(
                 logger,

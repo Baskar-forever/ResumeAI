@@ -6,6 +6,7 @@ ResumeAI is an AI-powered resume tailoring platform that helps job seekers adapt
 
 * Parses resumes from PDF, DOCX, TXT, or pasted text
 * Lets you choose the AI model in the UI: hosted provider models or open-source models that download once and run privately on your own laptop in the browser
+* Lets you bring your own OpenRouter, Mistral, or Azure OpenAI API key: stored only in your browser, expires after 24 hours, and is never saved on the server
 * Analyzes job descriptions for required and preferred skills
 * Asks clarifying questions before rewriting content
 * Shows job skills your resume does not evidence and lets you confirm only the ones you actually have
@@ -50,7 +51,7 @@ DOCX all use, and the changes are reported as `layout_notes`.
 ## Tech Stack
 
 * Backend: Python, FastAPI, AsyncIO
-* AI: Azure OpenAI, Mistral, OpenRouter, optional self-hosted OpenAI-compatible endpoint (Ollama/LM Studio), and browser-local open-source models via WebLLM + WebGPU
+* AI: Azure OpenAI, Mistral, OpenRouter, optional self-hosted OpenAI-compatible endpoint (Ollama/LM Studio), browser-local open-source models via WebLLM + WebGPU, and browser-stored BYOK keys for OpenRouter, Mistral, and Azure OpenAI
 * PDF generation: Playwright + Chromium
 * Templating: Jinja2
 * Frontend: HTML, Tailwind CSS, JavaScript
@@ -188,6 +189,40 @@ Requirements and caveats:
 * The displayed usage covers the generation request: job-description analysis, resume optimization, and the optional cover letter. Resume upload parsing is a separate request and is not included in that total.
 * Set `include_cover_letter: true` in a generate request to also produce a cover letter and cover-letter PDF.
 
+### Bring your own API keys (BYOK)
+
+The public site uses shared server keys by default, so free-tier quotas (for
+example OpenRouter's shared free models) can return `429 Too Many Requests`. The
+**AI Models & API Keys** panel (also reachable from "Use your own API key" in the
+model selector on step 1, step 4, and the sidebar) lets each visitor save their
+own keys for:
+
+* **OpenRouter** - API key plus an optional model override (default `openrouter/free`)
+* **Mistral AI** - API key plus an optional model override (default `mistral-small-latest`)
+* **Azure OpenAI** - API key, `https://<resource>.openai.azure.com` endpoint, deployment name, and optional API version
+
+How keys are handled:
+
+* Keys are stored only in the browser's `localStorage` under `resumeai_byok_v1`
+  with a timestamp. They automatically expire after 24 hours; expired keys are
+  pruned on page load and by a timer while the page stays open.
+* For AI requests, the browser sends the active keys in an `X-AI-Credentials`
+  header (base64-encoded JSON) to the same origin. The backend keeps them in a
+  per-request context only, never logs them, and never writes them to disk or a
+  database. No backend environment variable is required for BYOK.
+* Azure endpoints are validated server-side and must be HTTPS Microsoft Azure
+  hosts (`.openai.azure.com`, `.cognitiveservices.azure.com`,
+  `.services.ai.azure.com`, and sovereign equivalents) to prevent SSRF.
+* With a user key supplied, `/api/ai/models` marks that provider's model with
+  `using_user_key: true`, and the selector labels it "your key". User keys take
+  precedence over server keys for the same provider. BYOK calls are not blocked
+  by server-wide provider cooldowns, and their failures do not trigger a global
+  cooldown.
+* Keys live unencrypted in browser storage for the duration of their 24-hour
+  lifetime. Use restricted or spend-limited keys and clear them on shared
+  computers ("Clear all keys" in the panel). Browser-local WebGPU models need no
+  API key at all.
+
 ### 3. Install dependencies
 
 ```bash
@@ -247,8 +282,28 @@ launch Chromium's subprocess.
 
 ### AI model routes
 
-* `GET /api/ai/models` - list server and browser-local models with cost, location, download/VRAM requirements, and availability
+* `GET /api/ai/models` - list server and browser-local models with cost, location, download/VRAM requirements, availability, and `using_user_key` when the request supplies a BYOK key
 * `POST /api/ai/prompts` - return the system/user prompt for one pipeline stage (`extract`, `jd`, `optimize`, `cover_letter`), with compact prompts for browser-local models
+
+AI routes and resume routes accept an optional `X-AI-Credentials` header with
+base64-encoded JSON, for example:
+
+```json
+{
+  "openrouter": {"api_key": "sk-or-...", "model": "openrouter/free"},
+  "mistral": {"api_key": "...", "model": "mistral-small-latest"},
+  "azure": {
+    "api_key": "...",
+    "endpoint": "https://your-resource.openai.azure.com",
+    "deployment": "gpt-4o-mini",
+    "api_version": "2024-12-01-preview"
+  }
+}
+```
+
+The header is limited to 16 KB and validated per request; malformed headers or
+invalid Azure endpoints return `400` with a clear message. Keys are request
+scoped and never persisted.
 
 ### Supporting routes
 
@@ -297,7 +352,6 @@ Supported platforms currently include:
 
 * Gemini support
 * Additional LLM providers
-* Bring Your Own API Key (BYOK)
 * Extension enhancements
 * More automated tests for the resume pipeline
 
