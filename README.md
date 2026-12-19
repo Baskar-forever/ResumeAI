@@ -5,6 +5,7 @@ ResumeAI is an AI-powered resume tailoring platform that helps job seekers adapt
 ## What it does
 
 * Parses resumes from PDF, DOCX, TXT, or pasted text
+* Lets you choose the AI model in the UI: hosted provider models or open-source models that download once and run privately on your own laptop in the browser
 * Analyzes job descriptions for required and preferred skills
 * Asks clarifying questions before rewriting content
 * Shows job skills your resume does not evidence and lets you confirm only the ones you actually have
@@ -49,7 +50,7 @@ DOCX all use, and the changes are reported as `layout_notes`.
 ## Tech Stack
 
 * Backend: Python, FastAPI, AsyncIO
-* AI: Azure OpenAI with Mistral and OpenRouter free-model fallback
+* AI: Azure OpenAI, Mistral, OpenRouter, optional self-hosted OpenAI-compatible endpoint (Ollama/LM Studio), and browser-local open-source models via WebLLM + WebGPU
 * PDF generation: Playwright + Chromium
 * Templating: Jinja2
 * Frontend: HTML, Tailwind CSS, JavaScript
@@ -58,8 +59,11 @@ DOCX all use, and the changes are reported as `layout_notes`.
 
 * `backend/main.py` - FastAPI app entry point
 * `backend/routers/resume.py` - upload, preview, generate, match, and clone endpoints
+* `backend/routers/ai.py` - model catalog (`/api/ai/models`) and shared prompt builder (`/api/ai/prompts`)
 * `backend/routers/templates.py` - template metadata and preview routes
-* `backend/services/ai_engine.py` - resume parsing, JD analysis, and optimization
+* `backend/services/ai_engine.py` - resume parsing, JD analysis, optimization, retries, and provider routing
+* `backend/services/model_registry.py` - selectable server and browser-local models
+* `backend/static/local_ai.js` - WebLLM/WebGPU runtime for browser-local open-source models
 * `backend/services/pdf_generator.py` - HTML to PDF rendering
 * `backend/services/page_fitter.py` - guarantees every resume PDF is one page
 * `backend/services/docx_generator.py` - editable DOCX export
@@ -97,9 +101,26 @@ MISTRAL_MODEL=mistral-small-latest
 # OpenRouter free models ($0). Create a key at https://openrouter.ai/keys
 OPENROUTER_API_KEY=
 OPENROUTER_MODEL=openrouter/free
+# Optional extra OpenRouter models shown in the UI selector (comma-separated)
+# OPENROUTER_EXTRA_MODELS=deepseek/deepseek-chat-v3:free,google/gemma-4-31b-it:free
 # OPENROUTER_REASONING_ENABLED=false
 # OPENROUTER_APP_URL=https://resumeai.works
 # OPENROUTER_APP_TITLE=ResumeAI
+
+# Optional model selector default (id from GET /api/ai/models)
+# DEFAULT_MODEL_ID=openrouter:openrouter/free
+
+# Optional self-hosted OpenAI-compatible server (Ollama, LM Studio, vLLM)
+# LOCAL_LLM_ENDPOINT=http://localhost:11434/v1/chat/completions
+# LOCAL_LLM_MODEL=qwen2.5:3b
+# LOCAL_LLM_API_KEY=
+
+# Retry/backoff for rate-limited (429) and 5xx provider responses
+# LLM_MAX_RETRIES=2
+# LLM_RETRY_BACKOFF_SECONDS=2
+
+# Optional browser-local runtime CDN override
+# WEBLLM_CDN_URL=https://esm.run/@mlc-ai/web-llm@0.2.89
 
 PROMPT_VERSION=2026-06-30.1
 AI_CACHE_MAXSIZE=100
@@ -124,6 +145,42 @@ Notes:
 * `AI_PROVIDER=mistral` forces Mistral only.
 * `AI_PROVIDER=openrouter` forces OpenRouter only. `free` and `openrouter_free` are accepted aliases.
 * `OPENROUTER_MODEL=openrouter/free` routes each request to a free model. You can also pin a specific free model such as `meta/muse-ember-1.1:free` or `google/gemma-4-31b-it:free`.
+* Rate limits (429): per-minute limits and 5xx errors are retried with exponential backoff plus jitter, honoring `Retry-After` up to 15s (`LLM_MAX_RETRIES`, default 2; `LLM_RETRY_BACKOFF_SECONDS`, default 2). Daily/account limits fail fast and put that provider on a 600s cooldown. Cooled-down providers are skipped and the UI marks them as rate-limited, with a message suggesting you wait, pick another model, or run a local model in your browser.
+* `DEFAULT_MODEL_ID` sets the model preselected in the UI selector when that model is available. Otherwise the first available server model is used, falling back to a browser-local model if no server provider is configured.
+* `LOCAL_LLM_ENDPOINT` (or `OLLAMA_ENDPOINT`) exposes a self-hosted OpenAI-compatible endpoint such as `ollama serve` with `LOCAL_LLM_MODEL=qwen2.5:3b`. This runs on the backend machine and appears in the selector as a free server model.
+
+### Browser-local models (run on the user's laptop)
+
+The AI model selector in the UI lists open-source models that download once and
+run entirely inside the user's browser using WebLLM + WebGPU. No server API key
+or server inference is used for these models: the frontend fetches the same
+prompt templates from `/api/ai/prompts`, runs inference on the laptop, and sends
+the structured result to the backend, which still applies normalization, the
+truthfulness guard, one-page fitting, and PDF/DOCX/ATS rendering.
+
+| Model ID | Model | One-time download | GPU memory | Notes |
+| --- | --- | --- | --- | --- |
+| `browser:qwen2.5-1.5b` | Qwen2.5 1.5B Instruct | ~1.2 GB | ~1.9 GB | Smallest/fastest, basic quality |
+| `browser:llama-3.2-3b` | Llama 3.2 3B Instruct | ~2.0 GB | ~2.9 GB | Balanced quality |
+| `browser:phi-3.5-mini` | Phi-3.5 Mini Instruct | ~2.3 GB | ~5.5 GB | Strong structured JSON output |
+| `browser:deepseek-r1-7b` | DeepSeek-R1 Distill Qwen 7B | ~4.5 GB | ~5.9 GB | Best local quality, slowest; thinking blocks are stripped |
+
+Requirements and caveats:
+
+* A WebGPU-capable desktop browser (recent Chrome, Edge, or Safari 18+) with
+  hardware acceleration enabled. If WebGPU is unavailable, the selector shows a
+  warning and explains how to fix it.
+* Models are cached by the browser after the first download (sizes above are
+  approximate). All four use a 4,096-token context, so compact prompts are used
+  automatically; very long resumes or job descriptions may need shortening.
+* Local inference speed depends on the laptop GPU. Larger models such as the
+  7B DeepSeek model are substantially slower than hosted APIs.
+* The WebLLM runtime is loaded from `WEBLLM_CDN_URL` (default
+  `https://esm.run/@mlc-ai/web-llm@0.2.89`), so the browser needs network access
+  to that CDN the first time. Model weights come from Hugging Face MLC caches.
+* Browser models are rejected if an endpoint tries to run them server-side; the
+  UI always precomputes their results and sends them for final guardrails and
+  rendering.
 * OpenRouter reasoning is disabled by default (`OPENROUTER_REASONING_ENABLED=false`), because reasoning models can spend the entire token budget thinking and return no text. Set it to `true` to allow reasoning again; the app retries once without reasoning if a response comes back empty.
 * `AZURE_OPENAI_EMBEDDING_DEPLOYMENT` is optional and used for semantic scoring when present.
 * Token and cost values in API responses are estimates. Update the `*_COST_PER_1M` rates to match your provider contract.
@@ -178,13 +235,20 @@ launch Chromium's subprocess.
 
 ### Resume workflow
 
-* `POST /api/resume/upload` - upload a PDF/DOCX/TXT resume or paste resume text
-* `POST /api/resume/questions` - generate clarifying questions before tailoring
+* `POST /api/resume/upload` - upload a PDF/DOCX/TXT resume or paste resume text; accepts `model_id` to pick a server model, or `text_only=true` to return raw text for browser-local extraction
+* `POST /api/resume/parse-result` - normalize browser-local resume extraction JSON
+* `POST /api/resume/parse-jd` - normalize browser-local job-description analysis JSON
+* `POST /api/resume/questions` - generate clarifying questions before tailoring (accepts `model_id` or precomputed `jd_analysis`)
 * `POST /api/resume/preview` - return HTML preview plus evaluation data
-* `POST /api/resume/generate` - generate an optimized PDF, DOCX, ATS preflight, and optional cover letter
+* `POST /api/resume/generate` - generate an optimized PDF, DOCX, ATS preflight, and optional cover letter (accepts `model_id`, or precomputed `jd_analysis`/`optimized_result`/`cover_letter_text` from browser-local models)
 * `POST /api/resume/generate/stream` - stream generation progress over Server-Sent Events
 * `POST /api/resume/match` - compute match score only, without rewriting
 * `POST /api/resume/clone-layout` - clone a resume layout from PDF or image
+
+### AI model routes
+
+* `GET /api/ai/models` - list server and browser-local models with cost, location, download/VRAM requirements, and availability
+* `POST /api/ai/prompts` - return the system/user prompt for one pipeline stage (`extract`, `jd`, `optimize`, `cover_letter`), with compact prompts for browser-local models
 
 ### Supporting routes
 
