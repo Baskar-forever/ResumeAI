@@ -6,14 +6,91 @@ Handles resume upload, optimization, and PDF generation.
 import base64
 import json
 import asyncio
+from contextlib import contextmanager
 from time import perf_counter
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from fastapi.responses import StreamingResponse
-from models.schemas import GenerateRequest, UploadResponse, GenerateResponse, PreviewResponse
-from services import pdf_extractor, ai_engine, template_engine, ai_cloner, evaluator, docx_generator, ats_checker, page_fitter
+from models.schemas import (
+    GenerateRequest,
+    UploadResponse,
+    GenerateResponse,
+    PreviewResponse,
+    ParseExtractionRequest,
+    ParseJDAnalysisRequest,
+)
+from services import (
+    pdf_extractor,
+    ai_engine,
+    template_engine,
+    ai_cloner,
+    evaluator,
+    docx_generator,
+    ats_checker,
+    page_fitter,
+    model_registry,
+)
 from services.observability import get_logger, log_event, categorize_error, get_request_id, get_llm_metadata
 
 router = APIRouter(prefix="/api/resume", tags=["resume"])
+
+
+@contextmanager
+def _use_request_model(model_id: str | None):
+    """Apply the UI-selected model to LLM calls inside this request."""
+    entry = None
+    token = None
+    if model_id:
+        try:
+            entry = model_registry.resolve_request_model(model_id)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        token = ai_engine.set_model_override(entry["provider"], entry["model"])
+    try:
+        yield entry
+    finally:
+        if token is not None:
+            ai_engine.reset_model_override(token)
+
+
+async def _get_jd_analysis(request: GenerateRequest):
+    """Use the client-provided JD analysis (browser-local models) or call the LLM."""
+    if request.jd_analysis is not None:
+        return request.jd_analysis
+    with _use_request_model(request.model_id):
+        return await ai_engine.analyze_job_description(request.job_description)
+
+
+async def _get_optimized_result(request: GenerateRequest, resume_with_links, jd_analysis):
+    """Finalize a browser-local optimizer result or run server-side optimization."""
+    if request.optimized_result is not None:
+        return ai_engine.build_optimized_result(
+            resume_with_links,
+            jd_analysis,
+            request.optimized_result,
+            user_context=request.user_context,
+            confirmed_skills=request.confirmed_skills,
+        )
+    with _use_request_model(request.model_id):
+        return await ai_engine.optimize_resume(
+            resume_with_links,
+            jd_analysis,
+            request.job_description,
+            request.user_context,
+            request.confirmed_skills,
+        )
+
+
+async def _get_cover_letter(request: GenerateRequest, resume_data, jd_analysis):
+    """Use a browser-local cover letter or ask the selected server model."""
+    if request.cover_letter_text and request.cover_letter_text.strip():
+        return request.cover_letter_text.strip()[:8000]
+    with _use_request_model(request.model_id):
+        return await ai_engine.generate_cover_letter(
+            resume_data,
+            jd_analysis,
+            request.job_description,
+            request.user_context,
+        )
 
 
 def _sse_event(event: str, data: dict) -> str:
@@ -162,19 +239,45 @@ async def resume_questions(request: GenerateRequest):
     This lets the UI collect evidence before the optimizer rewrites bullets.
     """
     try:
-        return await ai_engine.build_pre_generation_checks(
-            request.resume_data,
-            request.job_description,
-            request.user_context,
-        )
+        with _use_request_model(request.model_id):
+            return await ai_engine.build_pre_generation_checks(
+                request.resume_data,
+                request.job_description,
+                request.user_context,
+                jd_analysis=request.jd_analysis,
+            )
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(500, f"Question generation failed: {str(e)}")
+
+
+@router.post("/parse-result")
+async def parse_extraction_result(request: ParseExtractionRequest):
+    """Normalize and validate resume extraction from a browser-local model."""
+    try:
+        resume_data = ai_engine.normalize_resume_result(request.llm_output)
+    except Exception as e:
+        raise HTTPException(422, f"Could not read the local model's resume JSON: {e}")
+    return UploadResponse(resume_data=resume_data, raw_text=request.raw_text)
+
+
+@router.post("/parse-jd")
+async def parse_jd_result(request: ParseJDAnalysisRequest):
+    """Normalize and validate JD analysis from a browser-local model."""
+    try:
+        jd_analysis = ai_engine.normalize_jd_result(request.llm_output)
+    except Exception as e:
+        raise HTTPException(422, f"Could not read the local model's job analysis JSON: {e}")
+    return {"jd_analysis": jd_analysis}
 
 
 @router.post("/upload", response_model=UploadResponse)
 async def upload_resume(
     file: UploadFile = File(None),
     text: str = Form(None),
+    selected_model_id: str = Form(None, alias="model_id"),
+    text_only: bool = Form(False),
 ):
     """
     Upload a resume PDF/DOCX/TXT or paste text. Returns structured resume data.
@@ -255,10 +358,20 @@ async def upload_resume(
         if len(raw_text) > 100000:
             raise HTTPException(400, "Resume text is too long. Please keep it under 100,000 characters.")
 
+    if text_only:
+        return UploadResponse(resume_data=None, raw_text=raw_text)
+
     # Use AI to parse into structured format
     try:
         parse_start = perf_counter()
-        resume_data = await ai_engine.extract_resume_data(raw_text)
+        with _use_request_model(selected_model_id) as model_entry:
+            if model_entry and model_entry.get("provider") == "browser":
+                raise HTTPException(
+                    400,
+                    "Browser-local models extract the resume in the browser. "
+                    "Call upload with text_only=true and parse the result locally.",
+                )
+            resume_data = await ai_engine.extract_resume_data(raw_text)
         _log_stage(
             logger,
             "resume_parse_completed",
@@ -266,6 +379,8 @@ async def upload_resume(
             resume_tokens=_estimate_tokens(raw_text),
             parse_time_ms=_stage_ms(parse_start),
         )
+    except HTTPException:
+        raise
     except Exception as e:
         _log_stage(
             logger,
@@ -292,7 +407,7 @@ async def generate_resume(request: GenerateRequest):
     # Step 1: Analyze the job description
     try:
         jd_start = perf_counter()
-        jd_analysis = await ai_engine.analyze_job_description(request.job_description)
+        jd_analysis = await _get_jd_analysis(request)
         _log_stage(
             logger,
             "jd_analysis_completed",
@@ -316,13 +431,7 @@ async def generate_resume(request: GenerateRequest):
     # We use request.resume_data which is already available from the upload step
     try:
         optimize_start = perf_counter()
-        optimized = await ai_engine.optimize_resume(
-            resume_with_links, 
-            jd_analysis, 
-            request.job_description,
-            request.user_context,
-            request.confirmed_skills,
-        )
+        optimized = await _get_optimized_result(request, resume_with_links, jd_analysis)
         _log_stage(
             logger,
             "resume_optimization_completed",
@@ -389,12 +498,7 @@ async def generate_resume(request: GenerateRequest):
     if request.include_cover_letter:
         try:
             cover_start = perf_counter()
-            cover_letter = await ai_engine.generate_cover_letter(
-                optimized.resume,
-                jd_analysis,
-                request.job_description,
-                request.user_context,
-            )
+            cover_letter = await _get_cover_letter(request, optimized.resume, jd_analysis)
             _log_stage(
                 logger,
                 "cover_letter_completed",
@@ -487,7 +591,7 @@ async def generate_resume_stream(request: GenerateRequest):
                 },
             )
             jd_start = perf_counter()
-            jd_analysis = await ai_engine.analyze_job_description(request.job_description)
+            jd_analysis = await _get_jd_analysis(request)
             _log_stage(
                 logger,
                 "jd_analysis_completed",
@@ -506,13 +610,7 @@ async def generate_resume_stream(request: GenerateRequest):
                 },
             )
             opt_start = perf_counter()
-            optimized = await ai_engine.optimize_resume(
-                resume_with_links,
-                jd_analysis,
-                request.job_description,
-                request.user_context,
-                request.confirmed_skills,
-            )
+            optimized = await _get_optimized_result(request, resume_with_links, jd_analysis)
             _log_stage(
                 logger,
                 "resume_optimization_completed",
@@ -537,12 +635,7 @@ async def generate_resume_stream(request: GenerateRequest):
                 )
                 try:
                     cover_start = perf_counter()
-                    cover_letter = await ai_engine.generate_cover_letter(
-                        optimized.resume,
-                        jd_analysis,
-                        request.job_description,
-                        request.user_context,
-                    )
+                    cover_letter = await _get_cover_letter(request, optimized.resume, jd_analysis)
                     _log_stage(
                         logger,
                         "cover_letter_completed",
@@ -723,15 +816,9 @@ async def preview_resume(request: GenerateRequest):
     logger = get_logger("resumeai.resume")
     # Analyze & optimize
     try:
-        jd_analysis = await ai_engine.analyze_job_description(request.job_description)
+        jd_analysis = await _get_jd_analysis(request)
         resume_with_links = _apply_project_links(request.resume_data, request.project_link_mappings)
-        optimized = await ai_engine.optimize_resume(
-            resume_with_links,
-            jd_analysis,
-            request.job_description,
-            request.user_context,
-            request.confirmed_skills,
-        )
+        optimized = await _get_optimized_result(request, resume_with_links, jd_analysis)
     except Exception as e:
         _log_stage(
             logger,
@@ -780,7 +867,7 @@ async def match_resume(request: GenerateRequest):
     logger = get_logger("resumeai.resume")
     try:
         # 1. Analyze the JD
-        jd_analysis = await ai_engine.analyze_job_description(request.job_description)
+        jd_analysis = await _get_jd_analysis(request)
         
         # 2. Evaluate the Master Resume against the JD (Pass original_resume for both)
         evaluation = await evaluator.compute_resume_evaluation(

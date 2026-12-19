@@ -32,7 +32,7 @@ load_dotenv(BACKEND_DIR / ".env")
 if os.name == "nt" and hasattr(asyncio, "WindowsProactorEventLoopPolicy"):
     asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
 
-from routers import resume, templates
+from routers import resume, templates, ai
 from services.pdf_generator import shutdown_browser
 from services.ai_engine import MAINTENANCE_MODE   # ← single source of truth
 from services.observability import (
@@ -205,6 +205,7 @@ async def request_context(request: Request, call_next):
 # ── Routers & static files ────────────────────────────────────────────────────
 app.include_router(resume.router)
 app.include_router(templates.router)
+app.include_router(ai.router)
 app.mount("/static", StaticFiles(directory=BACKEND_DIR / "static"), name="static")
 
 

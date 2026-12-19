@@ -3,7 +3,7 @@ Pydantic models for the AI Resume Tailoring Tool.
 Defines the structured resume data format used throughout the pipeline.
 """
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from typing import Optional
 
 
@@ -207,6 +207,8 @@ class ATSPreflight(BaseModel):
 
 class GenerateRequest(BaseModel):
     """Request body for the /api/resume/generate endpoint."""
+    model_config = ConfigDict(protected_namespaces=())
+
     resume_data: ResumeData
     job_description: str = Field(..., min_length=50, max_length=30000)
     template_id: str = Field("classic", description="Template ID: classic, modern, developer, or custom")
@@ -215,6 +217,10 @@ class GenerateRequest(BaseModel):
     confirmed_skills: list[str] = Field(default_factory=list, max_length=50, description="Skills the candidate explicitly confirmed they have")
     project_link_mappings: dict[str, str] = Field(default_factory=dict, description="Map project name to URL")
     include_cover_letter: bool = Field(False, description="Also write a cover letter from the same resume facts")
+    model_id: Optional[str] = Field(None, max_length=200, description="Model selected in the UI; omit for the server default")
+    jd_analysis: Optional[JDAnalysis] = Field(None, description="Pre-computed JD analysis from a browser-local model")
+    optimized_result: Optional[dict] = Field(None, description="Pre-computed optimizer result from a browser-local model")
+    cover_letter_text: Optional[str] = Field(None, max_length=8000, description="Pre-computed cover letter from a browser-local model")
 
 
 class PreviewResponse(BaseModel):
@@ -246,5 +252,41 @@ class GenerateResponse(PreviewResponse):
 
 class UploadResponse(BaseModel):
     """Response from the /api/resume/upload endpoint."""
-    resume_data: ResumeData
+    resume_data: Optional[ResumeData] = None
     raw_text: str = Field("", description="Extracted raw text from PDF")
+
+
+class ParseExtractionRequest(BaseModel):
+    """Normalize a resume extraction produced by a browser-local model."""
+    raw_text: str = Field(..., min_length=1, max_length=100000)
+    llm_output: dict | str = Field(..., description="Raw JSON object or JSON text from the local model")
+
+
+class ParseJDAnalysisRequest(BaseModel):
+    """Normalize a JD analysis produced by a browser-local model."""
+    llm_output: dict | str = Field(..., description="Raw JSON object or JSON text from the local model")
+
+
+class PromptRequest(BaseModel):
+    """Request the exact prompt used by the server pipeline, for local inference."""
+    model_config = ConfigDict(protected_namespaces=())
+
+    kind: str = Field(..., description="extract | jd | optimize | cover_letter")
+    raw_text: Optional[str] = Field(None, max_length=100000)
+    job_description: Optional[str] = Field(None, max_length=30000)
+    resume_data: Optional[ResumeData] = Field(None)
+    jd_analysis: Optional[JDAnalysis] = Field(None)
+    user_context: Optional[str] = Field(None, max_length=20000)
+    confirmed_skills: list[str] = Field(default_factory=list, max_length=50)
+    model_id: Optional[str] = Field(None, max_length=200)
+    compact: bool = Field(False, description="Use a shorter prompt for small-context local models")
+
+
+class PromptResponse(BaseModel):
+    kind: str
+    system_prompt: str
+    user_prompt: str
+    temperature: float = 0.1
+    max_tokens: int = 2048
+    compact: bool = False
+    response_format: str = "json"
