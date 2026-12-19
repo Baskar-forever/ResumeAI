@@ -146,7 +146,7 @@ class _BrowserWorker:
 _worker = _BrowserWorker()
 
 
-async def _render_pdf(html_content: str) -> bytes:
+async def _render_pdf(html_content: str, scale: float = 1.0) -> bytes:
     browser = await _worker.get_browser()
     # JavaScript is unnecessary for a resume and would let malicious resume
     # text execute inside the renderer. External requests are blocked so
@@ -165,26 +165,32 @@ async def _render_pdf(html_content: str) -> bytes:
         # 'domcontentloaded' is enough because all CSS is inline.
         await page.set_content(html_content, wait_until="domcontentloaded")
 
-        # Generate PDF with print-friendly settings
+        # Generate PDF with print-friendly settings. Chromium's print scale
+        # lets the one-page fitter shrink the layout before content is cut.
         return await page.pdf(
             format="A4",
             print_background=True,
             margin={"top": "0mm", "right": "0mm", "bottom": "0mm", "left": "0mm"},
             prefer_css_page_size=True,
+            scale=max(0.1, min(2.0, float(scale))),
         )
     finally:
         await page.close()
 
 
-async def generate_pdf(html_content: str) -> bytes:
+async def generate_pdf(html_content: str, scale: float = 1.0) -> bytes:
     """
     Convert rendered HTML to PDF bytes using Playwright.
 
     Args:
         html_content: Complete HTML string (with CSS) to convert.
+        scale: Chromium print scale (1.0 = 100%). Smaller values fit more
+            content on a page and are used by the one-page resume fitter.
     """
     loop = _worker.loop()
-    future = asyncio.run_coroutine_threadsafe(_render_pdf(html_content), loop)
+    future = asyncio.run_coroutine_threadsafe(
+        _render_pdf(html_content, scale), loop
+    )
     return await asyncio.wrap_future(future)
 
 

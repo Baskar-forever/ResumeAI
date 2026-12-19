@@ -897,6 +897,10 @@ function renderReviewData(data) {
         truthfulnessNotes.forEach(note => {
             notes.push(`<strong>Truth check:</strong> ${escapeHtml(note)}`);
         });
+        const layoutNotes = data.layout_notes || [];
+        layoutNotes.forEach(note => {
+            notes.push(`<strong>One-page fit:</strong> ${escapeHtml(note)}`);
+        });
         if (exp && exp.required_years > 0) {
             notes.push(`<strong>Experience check:</strong> ${exp.candidate_years} years detected vs ${exp.required_years} required by the job description.`);
         }

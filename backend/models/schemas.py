@@ -87,6 +87,7 @@ class OptimizedResult(BaseModel):
     diff_explanation: str = Field("", description="Explanation of improvements made")
     omitted_skills: list[str] = Field(default_factory=list, description="Skills removed because the resume and notes did not support them")
     truthfulness_notes: list[str] = Field(default_factory=list, description="Fields restored or claims removed to keep the resume truthful")
+    layout_notes: list[str] = Field(default_factory=list, description="Content trimmed or scaled to keep the PDF on one page")
 
 
 class KeywordMatchItem(BaseModel):
@@ -229,6 +230,7 @@ class PreviewResponse(BaseModel):
     optimized_resume: ResumeData
     omitted_skills: list[str] = Field(default_factory=list, description="Skills left out because the resume and notes did not support them")
     truthfulness_notes: list[str] = Field(default_factory=list, description="Changes made to prevent unsupported claims")
+    layout_notes: list[str] = Field(default_factory=list, description="Content trimmed or scaled to keep the resume on one page")
     ats_preflight: Optional[ATSPreflight] = None
     usage: Optional[LLMUsage] = None
     cover_letter: Optional[str] = None

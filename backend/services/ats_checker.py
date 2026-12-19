@@ -33,16 +33,18 @@ def _add_check(
     })
 
 
-def _keyword_values(keyword_analysis: Any) -> tuple[Optional[int], int]:
+def _keyword_values(keyword_analysis: Any) -> tuple[Optional[int], int, int]:
     if keyword_analysis is None:
-        return None, 0
+        return None, 0, 0
     if isinstance(keyword_analysis, dict):
         score = keyword_analysis.get("score")
         missing = keyword_analysis.get("missing_keywords") or []
-        return score, len(missing)
+        total = keyword_analysis.get("total_count") or 0
+        return score, len(missing), int(total)
     score = getattr(keyword_analysis, "score", None)
     missing = getattr(keyword_analysis, "missing_keywords", None) or []
-    return score, len(missing)
+    total = getattr(keyword_analysis, "total_count", 0) or 0
+    return score, len(missing), int(total)
 
 
 def _inspect_pdf(pdf_bytes: bytes | None) -> tuple[Optional[int], str]:
@@ -169,19 +171,17 @@ def run_ats_preflight(
         _add_check(checks, "bullet_length", "Bullet readability", "pass",
                    "Bullet lengths are scannable.")
 
-    # 8. Page count
+    # 8. Page count — this app targets a strict one-page resume.
     if page_count is None:
         _add_check(checks, "pages", "Page count", "warn",
                    "Page count could not be read from the PDF.", weight=2)
     elif page_count <= 1:
         _add_check(checks, "pages", "Page count", "pass",
-                   "Fits on one page, the safest choice for most applications.", weight=2)
-    elif page_count == 2:
-        _add_check(checks, "pages", "Page count", "warn",
-                   "Two pages. Acceptable for 10+ years of experience, but trim for most roles.", weight=2)
+                   "The resume fits on one page.", weight=2)
     else:
         _add_check(checks, "pages", "Page count", "fail",
-                   f"The PDF is {page_count} pages; most recruiters expect one or two.", weight=2)
+                   f"The PDF is {page_count} pages; this resume must fit on one page. "
+                   "Trim older or less relevant content and try again.", weight=2)
 
     # 9. Text extraction / real text
     if pdf_bytes and pdf_text.strip():
@@ -200,10 +200,10 @@ def run_ats_preflight(
                    "Text extraction is only checked when a PDF is generated.", weight=2)
 
     # 10. Keyword coverage
-    keyword_score, missing_count = _keyword_values(keyword_analysis)
-    if keyword_score is None:
+    keyword_score, missing_count, keyword_total = _keyword_values(keyword_analysis)
+    if keyword_score is None or keyword_total == 0:
         _add_check(checks, "keywords", "Keyword coverage", "warn",
-                   "Keyword coverage was not available.", weight=2)
+                   "Keyword coverage was not available because the job description analysis returned no usable terms.", weight=2)
     elif keyword_score >= 75:
         _add_check(checks, "keywords", "Keyword coverage", "pass",
                    f"Strong keyword coverage ({keyword_score}%).", weight=2)

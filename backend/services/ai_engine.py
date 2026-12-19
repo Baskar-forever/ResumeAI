@@ -538,7 +538,21 @@ def _string_or_default(value, default: str = "") -> str:
     return default
 
 
-def _list_of_strings(value) -> list[str]:
+def _list_of_strings(value, *, split_commas: bool = False) -> list[str]:
+    """Normalize a model field that should be a list of strings.
+
+    Free models occasionally return ``"Python, FastAPI, Docker"`` or a
+    newline-separated block instead of a JSON array. Dropping those values
+    silently made JD analysis look empty and drove keyword coverage to 0%.
+    """
+    if isinstance(value, str):
+        pattern = r"[\n;,]+" if split_commas else r"[\n;]+"
+        items = re.split(pattern, value)
+        return [
+            item.strip(" -•\t")
+            for item in items
+            if item.strip(" -•\t")
+        ]
     if not isinstance(value, list):
         return []
     return [item.strip() for item in value if isinstance(item, str) and item.strip()]
@@ -670,7 +684,7 @@ def _normalize_resume_payload(data: dict) -> dict:
         "portfolio":       _string_or_default(data.get("portfolio")) or None,
         "location":        _string_or_default(data.get("location"))  or None,
         "profile_summary": _string_or_default(data.get("profile_summary")),
-        "core_skills":     _list_of_strings(data.get("core_skills")),
+        "core_skills":     _list_of_strings(data.get("core_skills"), split_commas=True),
         "experience":      experience,
         "key_projects":    key_projects,
         "education":       education,
@@ -691,12 +705,12 @@ def _normalize_jd_analysis_payload(data: dict) -> dict:
     aliases_raw = data.get("aliases")
     clusters_raw = data.get("concept_clusters")
     aliases = {
-        k: _list_of_strings(v)
+        k: _list_of_strings(v, split_commas=True)
         for k, v in aliases_raw.items()
         if isinstance(k, str)
     } if isinstance(aliases_raw, dict) else {}
     concept_clusters = {
-        k: _list_of_strings(v)
+        k: _list_of_strings(v, split_commas=True)
         for k, v in clusters_raw.items()
         if isinstance(k, str)
     } if isinstance(clusters_raw, dict) else {}
@@ -705,13 +719,13 @@ def _normalize_jd_analysis_payload(data: dict) -> dict:
         "job_title":          _string_or_default(data.get("job_title"), "Target Role"),
         "minimum_years_of_experience": min_yoe,
         "company":            _string_or_default(data.get("company")) or None,
-        "required_skills":    _list_of_strings(data.get("required_skills")),
-        "preferred_skills":   _list_of_strings(data.get("preferred_skills")),
+        "required_skills":    _list_of_strings(data.get("required_skills"), split_commas=True),
+        "preferred_skills":   _list_of_strings(data.get("preferred_skills"), split_commas=True),
         "key_responsibilities":_list_of_strings(data.get("key_responsibilities")),
-        "keywords":           _list_of_strings(data.get("keywords")),
+        "keywords":           _list_of_strings(data.get("keywords"), split_commas=True),
         "tone":               _string_or_default(data.get("tone"), "professional"),
         "seniority":          _string_or_default(data.get("seniority"), "mid"),
-        "expanded_keywords":  _list_of_strings(data.get("expanded_keywords")),
+        "expanded_keywords":  _list_of_strings(data.get("expanded_keywords"), split_commas=True),
         "aliases":            aliases,
         "concept_clusters":   concept_clusters,
     }
@@ -731,8 +745,8 @@ def _normalize_optimized_result_payload(data: dict) -> dict:
     return {
         "resume":           _normalize_resume_payload(data.get("resume") or {}),
         "match_score":      match_score,
-        "matched_keywords": _list_of_strings(data.get("matched_keywords")),
-        "missing_keywords": _list_of_strings(data.get("missing_keywords")),
+        "matched_keywords": _list_of_strings(data.get("matched_keywords"), split_commas=True),
+        "missing_keywords": _list_of_strings(data.get("missing_keywords"), split_commas=True),
         "suggestions":      _list_of_strings(data.get("suggestions")),
         "clarifying_questions": _list_of_strings(data.get("clarifying_questions")),
         "diff_explanation": _string_or_default(data.get("diff_explanation"), ""),
@@ -889,8 +903,8 @@ Rules:
 - Keep bullet points concise but complete.
 - For skills, extract individual skills as separate items.
 - Output ONLY valid JSON. No markdown, no explanations.
-- Key project should 3 or 4 that are highly relevant to the job description.
-- Make sure the resume should be 2 pages.
+- Include the key projects that are actually present in the resume (up to 4). Do not invent projects.
+- Do not pad the resume or add content that is not in the original text.
 - Do not mention projects in achievements. If there is no achievements section, return an empty array.
 """
     user_prompt = f"Parse this resume:\n\n{raw_text}"
@@ -972,9 +986,16 @@ async def optimize_resume(
 Rules:
 - Rewrite bullet points using STAR thinking: Situation, Task, Action, Result
 - Keep bullets concise; if a true Result is not supported by the resume or user context, omit it rather than inventing one
-- Never remove an experience bullet unless you replace it with another truthful bullet for the same role
+- You may trim the least relevant bullets, older roles, projects, or achievements to meet the one-page limit. Never invent replacement content
 - If you cannot improve a role safely, preserve the original bullets exactly
 - Use ACTION VERBS (Led, Developed, Implemented, Optimized)
+- ONE-PAGE BUDGET: the final resume MUST fit on a single A4 page. Keep only the most relevant content:
+  * profile_summary: at most 3 sentences (about 55 words)
+  * core_skills: at most 30 of the most relevant skills
+  * experience: keep the most recent roles; at most 3 bullets for the current role and 2 for older roles
+  * key_projects: at most 2 projects, with at most 2 bullets each
+  * education: keep 1-2 entries; drop coursework/highlights unless essential
+  * achievements: keep at most 3
 - You may REORDER or TRIM core_skills, but you may NOT ADD a skill unless it appears in the original resume, the user's notes, or the confirmed-skills list
 - INCORPORATE a JD keyword only where it describes work already evidenced in the resume or user notes
 - If the job requires a skill the candidate has no evidence for, put it in missing_keywords and suggestions. NEVER write it into core_skills, the profile summary, a bullet, or a project

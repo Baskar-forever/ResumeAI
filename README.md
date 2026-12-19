@@ -9,6 +9,7 @@ ResumeAI is an AI-powered resume tailoring platform that helps job seekers adapt
 * Asks clarifying questions before rewriting content
 * Shows job skills your resume does not evidence and lets you confirm only the ones you actually have
 * Tailors resume content with AI while a truthfulness guard blocks unsupported skills from being added
+* Fits every generated resume PDF to exactly one A4 page, trimming only the least relevant content when needed
 * Renders ATS-friendly resume templates
 * Generates PDF output with Playwright
 * Exports an editable DOCX copy of the tailored resume
@@ -36,6 +37,15 @@ never as facts:
   silently rewritten, so the candidate can remove or substantiate them.
 * Every omitted skill is returned as `omitted_skills` and shown in the UI.
 
+## One-page policy
+
+Every generated resume PDF is checked after rendering and must be exactly one
+A4 page. If the content is too long, `backend/services/page_fitter.py` first
+tightens section spacing, then scales the layout down to a readable floor, and
+only then trims the least relevant bullets, projects, or older roles. Trimming
+never adds or rewrites facts. The final trimmed resume is what the UI, PDF, and
+DOCX all use, and the changes are reported as `layout_notes`.
+
 ## Tech Stack
 
 * Backend: Python, FastAPI, AsyncIO
@@ -51,6 +61,7 @@ never as facts:
 * `backend/routers/templates.py` - template metadata and preview routes
 * `backend/services/ai_engine.py` - resume parsing, JD analysis, and optimization
 * `backend/services/pdf_generator.py` - HTML to PDF rendering
+* `backend/services/page_fitter.py` - guarantees every resume PDF is one page
 * `backend/services/docx_generator.py` - editable DOCX export
 * `backend/services/ats_checker.py` - deterministic ATS preflight checks
 * `backend/services/template_engine.py` - template rendering

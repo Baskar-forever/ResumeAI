@@ -10,7 +10,7 @@ from time import perf_counter
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from fastapi.responses import StreamingResponse
 from models.schemas import GenerateRequest, UploadResponse, GenerateResponse, PreviewResponse
-from services import pdf_extractor, ai_engine, template_engine, pdf_generator, ai_cloner, evaluator, docx_generator, ats_checker
+from services import pdf_extractor, ai_engine, template_engine, ai_cloner, evaluator, docx_generator, ats_checker, page_fitter
 from services.observability import get_logger, log_event, categorize_error, get_request_id, get_llm_metadata
 
 router = APIRouter(prefix="/api/resume", tags=["resume"])
@@ -104,6 +104,7 @@ async def _build_generation_response(
         "optimized_resume": optimized.resume.model_dump(),
         "omitted_skills": optimized.omitted_skills,
         "truthfulness_notes": optimized.truthfulness_notes,
+        "layout_notes": getattr(optimized, "layout_notes", []),
     }
 
     try:
@@ -343,23 +344,24 @@ async def generate_resume(request: GenerateRequest):
         )
         raise HTTPException(500, f"Resume optimization failed: {str(e)}")
 
-    # Step 3: Render HTML template
+    # Step 3: Render the template and fit the PDF to exactly one page.
     try:
         render_start = perf_counter()
         optimized.resume = _sync_project_links(resume_with_links, optimized.resume, request.project_link_mappings)
-        if request.template_id == "custom" and request.custom_html:
-            html = template_engine.render_custom_template(
-                request.custom_html, optimized.resume
-            )
-        else:
-            html = template_engine.render_template(
-                request.template_id, optimized.resume
-            )
+        pdf_bytes, printed_resume, layout_notes = await page_fitter.render_one_page_resume(
+            optimized.resume,
+            request.template_id,
+            request.custom_html if request.template_id == "custom" else None,
+        )
+        optimized.resume = printed_resume
+        optimized.layout_notes = layout_notes
         _log_stage(
             logger,
             "template_render_completed",
             endpoint="/api/resume/generate",
             template_id=request.template_id,
+            page_count=page_fitter.count_pdf_pages(pdf_bytes),
+            layout_notes=layout_notes,
             render_time_ms=_stage_ms(render_start),
         )
     except Exception as e:
@@ -372,25 +374,13 @@ async def generate_resume(request: GenerateRequest):
         )
         raise HTTPException(500, f"Template rendering failed: {str(e)}")
 
-    # Step 4: Generate PDF
-    try:
-        pdf_start = perf_counter()
-        pdf_bytes = await pdf_generator.generate_pdf(html)
-        _log_stage(
-            logger,
-            "pdf_generation_completed",
-            endpoint="/api/resume/generate",
-            pdf_time_ms=_stage_ms(pdf_start),
-            pdf_bytes=len(pdf_bytes),
-        )
-    except Exception as e:
-        _log_stage(
-            logger,
-            "pdf_generation_failed",
-            endpoint="/api/resume/generate",
-            error_type=categorize_error(e),
-        )
-        raise HTTPException(500, f"PDF generation failed: {str(e)}")
+    # Step 4: PDF is already generated above; keep a log entry for parity.
+    _log_stage(
+        logger,
+        "pdf_generation_completed",
+        endpoint="/api/resume/generate",
+        pdf_bytes=len(pdf_bytes),
+    )
 
     # Step 5: Optional cover letter
     cover_letter = None
@@ -429,7 +419,7 @@ async def generate_resume(request: GenerateRequest):
                     job_title=jd_analysis.job_title,
                     company=jd_analysis.company,
                 )
-                cover_letter_pdf_bytes = await pdf_generator.generate_pdf(cover_html)
+                cover_letter_pdf_bytes = await page_fitter.render_single_page_pdf(cover_html)
             except Exception as e:
                 cover_letter_error = f"Cover letter PDF failed: {str(e)}"
                 _log_stage(
@@ -573,33 +563,24 @@ async def generate_resume_stream(request: GenerateRequest):
                 "status",
                 {
                     "stage": "rendering_template",
-                    "message": "Applying template design...",
+                    "message": "Building your one-page resume...",
                     "progress": 70,
                 },
             )
-            if request.template_id == "custom" and request.custom_html:
-                html = template_engine.render_custom_template(
-                    request.custom_html, optimized.resume
-                )
-            else:
-                html = template_engine.render_template(
-                    request.template_id, optimized.resume
-                )
-
-            yield _sse_event(
-                "status",
-                {
-                    "stage": "generating_pdf",
-                    "message": "Generating PDF...",
-                    "progress": 88,
-                },
-            )
             pdf_start = perf_counter()
-            pdf_bytes = await pdf_generator.generate_pdf(html)
+            pdf_bytes, printed_resume, layout_notes = await page_fitter.render_one_page_resume(
+                optimized.resume,
+                request.template_id,
+                request.custom_html if request.template_id == "custom" else None,
+            )
+            optimized.resume = printed_resume
+            optimized.layout_notes = layout_notes
             _log_stage(
                 logger,
                 "pdf_generation_completed",
                 endpoint="/api/resume/generate/stream",
+                page_count=page_fitter.count_pdf_pages(pdf_bytes),
+                layout_notes=layout_notes,
                 pdf_time_ms=_stage_ms(pdf_start),
                 pdf_bytes=len(pdf_bytes),
             )
@@ -620,7 +601,7 @@ async def generate_resume_stream(request: GenerateRequest):
                         job_title=jd_analysis.job_title,
                         company=jd_analysis.company,
                     )
-                    cover_letter_pdf_bytes = await pdf_generator.generate_pdf(cover_html)
+                    cover_letter_pdf_bytes = await page_fitter.render_single_page_pdf(cover_html)
                 except Exception as e:
                     cover_letter_error = f"Cover letter PDF failed: {str(e)}"
                     _log_stage(
