@@ -12,7 +12,15 @@ let resumeInputMode = 'file'; // 'file' | 'paste' | 'saved'
 
 const SAVED_RESUME_KEY = 'resumeai_master_resume';
 const HISTORY_KEY = 'resumeHistory';
+const MODEL_STORAGE_KEY = 'resumeai_selected_model';
 const MAX_HISTORY_ITEMS = 10;
+
+let modelCatalog = null;
+let selectedModelId = '';
+let webgpuSupported = null;
+let webgpuCheckPromise = null;
+let localLLM = null;
+let cachedLocalJd = null; // { key, value }
 
 const TEMPLATES = [
     { id: 'classic',      name: 'The Clean Classic', type: 'Professional',  color: 'bg-slate-100',  accent: '#111827' },
@@ -104,6 +112,296 @@ function safeStorageSet(key, value) {
     } catch {
         return false;
     }
+}
+
+// --- AI model selector (server models + browser-local open-source models) ---
+const modelSelects = [
+    document.getElementById('model-select'),
+    document.getElementById('model-select-step4'),
+].filter(Boolean);
+
+function getSelectedModel() {
+    if (!modelCatalog || !Array.isArray(modelCatalog.models)) return null;
+    return modelCatalog.models.find((m) => m.id === selectedModelId) || null;
+}
+
+function isBrowserModel(model = getSelectedModel()) {
+    return Boolean(model && model.provider === 'browser');
+}
+
+function formatModelOption(model) {
+    const bits = [];
+    if (isBrowserModel(model)) {
+        bits.push(model.cost || 'Free');
+        if (model.download_mb) bits.push(`~${(model.download_mb / 1000).toFixed(1)} GB download`);
+        if (webgpuSupported === false) bits.push('WebGPU required');
+    } else {
+        bits.push(model.cost || 'Server');
+        if (model.location === 'server' && model.provider === 'local') bits.push('local server');
+        if (model.available === false) bits.push('rate-limited');
+    }
+    return `${model.label} — ${bits.join(' · ')}`;
+}
+
+function buildModelDetail(model) {
+    if (isBrowserModel(model)) {
+        const gb = ((model.vram_mb || 0) / 1024).toFixed(1);
+        const download = ((model.download_mb || 0) / 1000).toFixed(1);
+        return `${model.provider_label} · ${model.cost} · private, runs on your laptop. ${model.description} Needs about ${gb} GB GPU memory and a one-time ~${download} GB download (cached in your browser afterwards). Requires WebGPU.`;
+    }
+    const bits = [`${model.provider_label} · ${model.cost} · runs on our server`];
+    if (model.description) bits.push(model.description);
+    if (model.context_window) bits.push(`${model.context_window.toLocaleString()}-token context.`);
+    return bits.join(' ');
+}
+
+function populateModelSelects() {
+    if (!modelCatalog) return;
+    const server = (modelCatalog.models || []).filter((m) => !isBrowserModel(m));
+    const browser = (modelCatalog.models || []).filter((m) => isBrowserModel(m));
+    let html = '';
+    if (server.length) {
+        html += `<optgroup label="Hosted on our server">${server.map((m) =>
+            `<option value="${escapeHtml(m.id)}">${escapeHtml(formatModelOption(m))}</option>`
+        ).join('')}</optgroup>`;
+    }
+    if (browser.length) {
+        html += `<optgroup label="On your laptop — open source, private, free">${browser.map((m) =>
+            `<option value="${escapeHtml(m.id)}">${escapeHtml(formatModelOption(m))}</option>`
+        ).join('')}</optgroup>`;
+    }
+    modelSelects.forEach((select) => {
+        select.innerHTML = html || '<option value="">Server default model</option>';
+        if (selectedModelId) select.value = selectedModelId;
+    });
+}
+
+function updateModelUI() {
+    const model = getSelectedModel();
+    modelSelects.forEach((select) => {
+        if (model && select.value !== model.id) select.value = model.id;
+    });
+
+    document.querySelectorAll('.model-detail').forEach((el) => {
+        el.textContent = model
+            ? buildModelDetail(model)
+            : 'Could not load the model list. The server default model will be used.';
+    });
+
+    const badge = document.querySelector('.model-location-badge');
+    if (badge) {
+        if (!model) {
+            badge.classList.add('hidden');
+        } else {
+            badge.classList.remove('hidden');
+            badge.textContent = isBrowserModel(model) ? 'On your laptop' : 'Server';
+            badge.className = `model-location-badge shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${isBrowserModel(model) ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`;
+        }
+    }
+
+    let statusText = '';
+    if (model) {
+        if (isBrowserModel(model) && webgpuSupported === false) {
+            statusText = 'WebGPU is not available in this browser. Use a recent desktop Chrome, Edge, or Safari 18+ with hardware acceleration enabled, or pick a server model.';
+        } else if (!isBrowserModel(model) && model.status && model.status !== 'ready') {
+            statusText = model.status_reason || 'This server model is rate-limited and cooling down. Pick another model, wait a few minutes, or use a local model.';
+        }
+    }
+    document.querySelectorAll('.model-status').forEach((el) => {
+        if (!statusText) {
+            el.textContent = '';
+            el.className = 'model-status hidden';
+        } else {
+            el.textContent = statusText;
+            el.className = 'model-status mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900';
+        }
+    });
+}
+
+function selectModelById(nextId) {
+    if (!nextId || nextId === selectedModelId) return;
+    selectedModelId = nextId;
+    cachedLocalJd = null;
+    safeStorageSet(MODEL_STORAGE_KEY, selectedModelId);
+    updateModelUI();
+}
+
+modelSelects.forEach((select) => {
+    select.addEventListener('change', () => selectModelById(select.value));
+});
+
+async function detectWebGPUSupport() {
+    if (webgpuSupported !== null) return webgpuSupported;
+    if (webgpuCheckPromise) return webgpuCheckPromise;
+    if (!window.ResumeAILocal || typeof window.ResumeAILocal.checkWebGPUSupport !== 'function') {
+        webgpuSupported = false;
+        return false;
+    }
+    webgpuCheckPromise = (async () => {
+        try {
+            webgpuSupported = await window.ResumeAILocal.checkWebGPUSupport();
+        } catch {
+            webgpuSupported = false;
+        }
+        webgpuCheckPromise = null;
+        if (modelCatalog) populateModelSelects();
+        updateModelUI();
+        return webgpuSupported;
+    })();
+    return webgpuCheckPromise;
+}
+
+async function initModelSelector() {
+    try {
+        const res = await fetch('/api/ai/models');
+        if (!res.ok) throw new Error(await readErrorMessage(res));
+        modelCatalog = await res.json();
+        const models = Array.isArray(modelCatalog.models) ? modelCatalog.models : [];
+        const ids = new Set(models.map((m) => m.id));
+        const saved = safeStorageGet(MODEL_STORAGE_KEY);
+        if (saved && ids.has(saved)) selectedModelId = saved;
+        else if (modelCatalog.default_model_id && ids.has(modelCatalog.default_model_id)) selectedModelId = modelCatalog.default_model_id;
+        else if (models.length) selectedModelId = models[0].id;
+        populateModelSelects();
+        updateModelUI();
+        // Check WebGPU in the background so the selector stays fast.
+        detectWebGPUSupport();
+    } catch (err) {
+        modelSelects.forEach((select) => {
+            select.innerHTML = '<option value="">Server default model</option>';
+            select.disabled = false;
+        });
+        document.querySelectorAll('.model-detail').forEach((el) => {
+            el.textContent = 'Could not load the model list. The server default model will be used.';
+        });
+        console.warn('Model catalog failed to load:', err);
+    }
+}
+
+function ensureLocalRuntime() {
+    if (!window.ResumeAILocal) {
+        throw new Error('The local AI runtime failed to load. Refresh the page or choose a server model.');
+    }
+    const targetUrl = (modelCatalog && modelCatalog.webllm_url) || '';
+    if (!localLLM) {
+        localLLM = new window.ResumeAILocal.LocalLLM(targetUrl);
+    } else if (targetUrl) {
+        localLLM.webllmUrl = targetUrl;
+    }
+    return localLLM;
+}
+
+async function runLocalPrompt(spec, options = {}) {
+    const model = getSelectedModel();
+    if (!isBrowserModel(model)) throw new Error('No browser-local model is selected.');
+    const start = typeof options.start === 'number' ? options.start : 20;
+    const end = typeof options.end === 'number' ? options.end : 70;
+    const stage = options.stage || 'Running local AI';
+
+    if (loadingTitle) loadingTitle.textContent = `${stage} (local model)`;
+    if (loadingDesc) loadingDesc.textContent = `Preparing ${model.label} on your laptop...`;
+    setLoadingProgress(start);
+
+    const supported = await detectWebGPUSupport();
+    if (!supported) {
+        throw new Error('WebGPU is not available in this browser. Use a recent desktop Chrome, Edge, or Safari 18+ with hardware acceleration, or pick a server model.');
+    }
+
+    const promptRes = await fetch('/api/ai/prompts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...spec, model_id: model.id, compact: true }),
+    });
+    if (!promptRes.ok) throw new Error(await readErrorMessage(promptRes));
+    const prompt = await promptRes.json();
+
+    const local = ensureLocalRuntime();
+    if (!local.isLoaded(model.model)) {
+        const downloadGb = ((model.download_mb || 0) / 1000).toFixed(1);
+        if (loadingDesc) loadingDesc.textContent = `Downloading ${model.label} once (about ${downloadGb} GB). It stays cached in this browser for next time.`;
+        await local.ensureModel(model.model, (info) => {
+            const pct = Math.max(0, Math.min(1, Number(info && info.progress) || 0));
+            setLoadingProgress(start + (end - start) * 0.65 * pct);
+            if (loadingDesc) {
+                const detail = info && info.text ? ` — ${info.text}` : '';
+                loadingDesc.textContent = `Downloading ${model.label} (${Math.round(pct * 100)}%)${detail}`;
+            }
+        }).catch((err) => {
+            throw err instanceof Error ? err : new Error(String(err));
+        });
+        if (loadingDesc) loadingDesc.textContent = `Running ${model.label} on your laptop...`;
+        setLoadingProgress(start + (end - start) * 0.7);
+    } else if (loadingDesc) {
+        loadingDesc.textContent = `Running ${model.label} on your laptop...`;
+    }
+
+    if (loadingTitle) loadingTitle.textContent = `${stage} (local model)`;
+    try {
+        return await local.chatJson({
+            systemPrompt: prompt.system_prompt,
+            userPrompt: prompt.user_prompt,
+            temperature: prompt.temperature,
+            maxTokens: prompt.max_tokens,
+            onToken: (text, chunks) => {
+                if (loadingDesc) {
+                    loadingDesc.textContent = `Running ${model.label} on your laptop... (${chunks} tokens)`;
+                }
+                const creep = Math.min(0.95, 0.72 + (Number(chunks) || 0) / 500);
+                setLoadingProgress(start + (end - start) * creep);
+            },
+        });
+    } catch (err) {
+        throw err instanceof Error ? err : new Error(String(err));
+    } finally {
+        setLoadingProgress(end);
+    }
+}
+
+async function getLocalJdAnalysis(jdText, start = 25, end = 60) {
+    const model = getSelectedModel();
+    if (!isBrowserModel(model)) return null;
+    const key = `${model.id}::${jdText}`;
+    if (cachedLocalJd && cachedLocalJd.key === key) {
+        setLoadingProgress(end);
+        return cachedLocalJd.value;
+    }
+    const raw = await runLocalPrompt(
+        { kind: 'jd', job_description: jdText },
+        { start, end: Math.max(start + 5, end - 8), stage: 'Analyzing job description locally' }
+    );
+    if (loadingDesc) loadingDesc.textContent = 'Checking the job analysis...';
+    setLoadingProgress(Math.max(start, end - 4));
+    const res = await fetch('/api/resume/parse-jd', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ llm_output: raw }),
+    });
+    if (!res.ok) throw new Error(await readErrorMessage(res));
+    const data = await res.json();
+    cachedLocalJd = { key, value: data.jd_analysis };
+    return data.jd_analysis;
+}
+
+async function acquireRawResumeText() {
+    const formData = new FormData();
+    const pastedText = resumeTextInput ? resumeTextInput.value.trim() : '';
+    if (resumeInputMode === 'paste') {
+        if (pastedText.length < 50) throw new Error('Please paste at least a few lines of your resume.');
+        formData.append('text', pastedText);
+    } else {
+        const file = fileInput.files[0];
+        if (!file) throw new Error('Please choose a resume file first.');
+        formData.append('file', file);
+    }
+    formData.append('text_only', 'true');
+    const response = await fetch('/api/resume/upload', { method: 'POST', body: formData });
+    if (!response.ok) throw new Error(await readErrorMessage(response));
+    const data = await response.json();
+    const rawText = (data.raw_text || '').trim();
+    if (rawText.length < 20) {
+        throw new Error('Could not read enough text from this file. Try a text-based PDF, DOCX, or paste the resume text.');
+    }
+    return rawText;
 }
 
 function base64ToBytes(base64Data) {
@@ -438,30 +736,58 @@ btnNext1.addEventListener('click', async () => {
         return;
     }
 
-    const formData = new FormData();
     const pastedText = resumeTextInput ? resumeTextInput.value.trim() : '';
     if (resumeInputMode === 'paste') {
         if (pastedText.length < 50) {
             alert('Please paste at least a few lines of your resume.');
             return;
         }
-        formData.append('text', pastedText);
-    } else {
-        const file = fileInput.files[0];
-        if (!file) {
-            alert('Please choose a resume file first.');
-            return;
-        }
-        formData.append('file', file);
+    } else if (!fileInput.files[0]) {
+        alert('Please choose a resume file first.');
+        return;
     }
 
-    showLoading('Extracting Resume...', 'Parsing your master resume data.', 15);
+    const selectedModel = getSelectedModel();
+    const useLocal = isBrowserModel(selectedModel);
+
+    showLoading(
+        'Extracting Resume...',
+        useLocal ? `Preparing ${selectedModel.label} on your laptop...` : 'Parsing your master resume data.',
+        12
+    );
 
     try {
-        const response = await fetch('/api/resume/upload', { method: 'POST', body: formData });
-        if (!response.ok) throw new Error(await readErrorMessage(response));
-        const data = await response.json();
+        let data;
+        if (useLocal) {
+            const rawText = await acquireRawResumeText();
+            const extracted = await runLocalPrompt(
+                { kind: 'extract', raw_text: rawText },
+                { start: 15, end: 75, stage: 'Extracting resume locally' }
+            );
+            if (loadingDesc) loadingDesc.textContent = 'Validating extracted resume data...';
+            if (loadingTitle) loadingTitle.textContent = 'Extracting Resume...';
+            setLoadingProgress(85);
+            const parseRes = await fetch('/api/resume/parse-result', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ raw_text: rawText, llm_output: extracted }),
+            });
+            if (!parseRes.ok) throw new Error(await readErrorMessage(parseRes));
+            data = await parseRes.json();
+        } else {
+            const formData = new FormData();
+            if (resumeInputMode === 'paste') {
+                formData.append('text', pastedText);
+            } else {
+                formData.append('file', fileInput.files[0]);
+            }
+            if (selectedModelId) formData.append('model_id', selectedModelId);
+            const response = await fetch('/api/resume/upload', { method: 'POST', body: formData });
+            if (!response.ok) throw new Error(await readErrorMessage(response));
+            data = await response.json();
+        }
         globalResumeData = data.resume_data;
+        if (!globalResumeData) throw new Error('The resume could not be parsed. Please try again.');
         resumeInputMode = 'saved';
         saveSavedResume(globalResumeData);
         renderSavedResumeNote();
@@ -504,14 +830,25 @@ async function loadClarifyingQuestions() {
     showLoading('Gathering Evidence Checks...', 'Finding missing proof before tailoring.', 30);
 
     try {
+        const selectedModel = getSelectedModel();
+        const useLocal = isBrowserModel(selectedModel);
+        const payload = {
+            resume_data: globalResumeData,
+            job_description: jdInput.value,
+            template_id: selectedTemplateId
+        };
+        if (useLocal) {
+            if (loadingTitle) loadingTitle.textContent = 'Gathering Evidence Checks...';
+            payload.jd_analysis = await getLocalJdAnalysis(jdInput.value, 30, 62);
+            if (loadingDesc) loadingDesc.textContent = 'Matching your skills against the job description...';
+            setLoadingProgress(72);
+        } else if (selectedModelId) {
+            payload.model_id = selectedModelId;
+        }
         const response = await fetch('/api/resume/questions', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                resume_data: globalResumeData,
-                job_description: jdInput.value,
-                template_id: selectedTemplateId
-            })
+            body: JSON.stringify(payload)
         });
         if (!response.ok) throw new Error(await readErrorMessage(response));
         const data = await response.json();
@@ -696,10 +1033,11 @@ async function postGenerate(payload) {
     return response.json();
 }
 
-async function generateWithProgress(payload) {
+async function generateWithProgress(payload, options = {}) {
     if (!window.fetch || !window.ReadableStream || !window.TextDecoder) {
         return postGenerate(payload);
     }
+    const floor = Math.max(0, Math.min(95, Number(options.progressFloor) || 0));
 
     let response;
     try {
@@ -752,7 +1090,12 @@ async function generateWithProgress(payload) {
 
                 if (eventName === 'status') {
                     if (parsed.message) loadingDesc.textContent = parsed.message;
-                    if (parsed.progress) setLoadingProgress(parsed.progress);
+                    if (parsed.progress) {
+                        const shown = floor > 0
+                            ? floor + (Number(parsed.progress) / 100) * (100 - floor)
+                            : parsed.progress;
+                        setLoadingProgress(shown);
+                    }
                 } else if (eventName === 'result') {
                     result = parsed;
                 } else if (eventName === 'error') {
@@ -777,18 +1120,86 @@ btnNext4.addEventListener('click', async () => {
         return;
     }
 
-    showLoading('Analyzing & Generating...', 'Tailoring your experience to the job description.', 10);
+    const selectedModel = getSelectedModel();
+    const useLocal = isBrowserModel(selectedModel);
+    const includeCoverLetter = Boolean(includeCoverLetterInput && includeCoverLetterInput.checked);
+
+    showLoading(
+        'Analyzing & Generating...',
+        useLocal
+            ? `Preparing ${selectedModel.label} on your laptop...`
+            : 'Tailoring your experience to the job description.',
+        useLocal ? 6 : 10
+    );
 
     try {
-        const data = await generateWithProgress({
+        const payload = {
             resume_data: globalResumeData,
             job_description: jdInput.value,
             template_id: selectedTemplateId,
             user_context: userContextInput ? userContextInput.value : '',
             confirmed_skills: collectConfirmedSkills(),
             project_link_mappings: collectProjectLinkMappings(),
-            include_cover_letter: Boolean(includeCoverLetterInput && includeCoverLetterInput.checked)
-        });
+            include_cover_letter: includeCoverLetter
+        };
+        if (selectedModelId) payload.model_id = selectedModelId;
+
+        let progressFloor = 0;
+        if (useLocal) {
+            // 1) JD analysis on the laptop (reused from the questions step when possible)
+            const jdAnalysis = await getLocalJdAnalysis(jdInput.value, 8, 30);
+            payload.jd_analysis = jdAnalysis;
+
+            // 2) Resume optimization on the laptop
+            if (loadingTitle) loadingTitle.textContent = 'Tailoring your resume locally...';
+            if (loadingDesc) loadingDesc.textContent = `Optimizing with ${selectedModel.label} on your laptop...`;
+            setLoadingProgress(32);
+            const optimizedResult = await runLocalPrompt({
+                kind: 'optimize',
+                resume_data: globalResumeData,
+                jd_analysis: jdAnalysis,
+                job_description: jdInput.value,
+                user_context: payload.user_context,
+                confirmed_skills: payload.confirmed_skills,
+                model_id: selectedModel.id,
+                compact: true,
+            }, { start: 32, end: 68, stage: 'Optimizing resume locally' });
+            payload.optimized_result = optimizedResult;
+
+            // 3) Optional cover letter on the laptop
+            if (includeCoverLetter) {
+                try {
+                    const letterResume = (optimizedResult && optimizedResult.resume) || globalResumeData;
+                    const coverRaw = await runLocalPrompt({
+                        kind: 'cover_letter',
+                        resume_data: letterResume,
+                        jd_analysis: jdAnalysis,
+                        job_description: jdInput.value,
+                        user_context: payload.user_context,
+                        model_id: selectedModel.id,
+                        compact: true,
+                    }, { start: 68, end: 80, stage: 'Writing cover letter locally' });
+                    const letterText = coverRaw && typeof coverRaw.cover_letter === 'string'
+                        ? coverRaw.cover_letter.trim()
+                        : '';
+                    if (letterText) {
+                        payload.cover_letter_text = letterText;
+                    } else {
+                        payload.include_cover_letter = false;
+                    }
+                } catch (coverError) {
+                    console.warn('Local cover letter failed; generating the resume without it.', coverError);
+                    payload.include_cover_letter = false;
+                }
+            }
+
+            progressFloor = 80;
+            if (loadingTitle) loadingTitle.textContent = 'Building your one-page resume...';
+            if (loadingDesc) loadingDesc.textContent = 'Checking truthfulness, fitting one page, and rendering the PDF...';
+            setLoadingProgress(progressFloor);
+        }
+
+        const data = await generateWithProgress(payload, { progressFloor });
 
         generatedPdfBase64 = data.pdf_base64;
         generatedCandidateName = data.optimized_resume?.name || globalResumeData?.name || 'Candidate';
@@ -1262,11 +1673,26 @@ document.getElementById('btn-run-match').addEventListener('click', async () => {
     btn.disabled = true;
     refreshIcons();
 
+    const selectedModel = getSelectedModel();
+    const useLocal = isBrowserModel(selectedModel);
+
     try {
+        let payload = { resume_data: globalResumeData, job_description: jd, template_id: 'classic' };
+        if (selectedModelId) payload.model_id = selectedModelId;
+        if (useLocal) {
+            showLoading(
+                'Calculating Match Score...',
+                `Analyzing the job description with ${selectedModel.label} on your laptop...`,
+                15
+            );
+            payload.jd_analysis = await getLocalJdAnalysis(jd, 15, 65);
+            if (loadingDesc) loadingDesc.textContent = 'Calculating your match score...';
+            setLoadingProgress(85);
+        }
         const res = await fetch('/api/resume/match', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ resume_data: globalResumeData, job_description: jd, template_id: 'classic' })
+            body: JSON.stringify(payload)
         });
         if (!res.ok) throw new Error(await readErrorMessage(res));
         const data = await res.json();
@@ -1285,6 +1711,7 @@ document.getElementById('btn-run-match').addEventListener('click', async () => {
     } catch (e) {
         alert('Error calculating match: ' + e.message);
     } finally {
+        if (useLocal) hideLoading();
         btn.disabled = false;
         btn.innerHTML = `<i data-lucide="scan" class="w-4 h-4 mr-2"></i> Calculate Match Score`;
         refreshIcons();
@@ -1295,3 +1722,4 @@ document.getElementById('btn-run-match').addEventListener('click', async () => {
 renderSavedResumeNote();
 updateView();
 refreshIcons();
+initModelSelector();
