@@ -54,6 +54,14 @@
 <body
     class="bg-slate-50/50 text-slate-900 selection:bg-indigo-100 selection:text-indigo-900 antialiased h-screen flex overflow-hidden">
 
+    <div id="app-toast"
+        class="fixed left-1/2 top-4 z-[200] hidden w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 items-start gap-3 rounded-xl border px-4 py-3 text-sm shadow-lg"
+        role="alert" aria-live="assertive">
+        <span id="app-toast-text" class="min-w-0 flex-1 break-words leading-relaxed"></span>
+        <button id="app-toast-close" type="button" aria-label="Dismiss"
+            class="shrink-0 rounded-md px-1.5 text-base leading-none opacity-60 hover:opacity-100">✕</button>
+    </div>
+
     <!-- Replace your current <aside> with this: -->
     <aside id="sidebar"
         class="fixed inset-y-0 left-0 z-[100] w-64 bg-white border-r border-slate-200 transform -translate-x-full transition-transform duration-300 ease-in-out md:relative md:translate-x-0 flex flex-col h-full">
@@ -95,27 +103,27 @@
 
     <main class="flex-1 flex flex-col min-h-0 overflow-hidden relative">
         <!-- Update your header in ui.html -->
-        <header class="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-6 md:hidden">
+        <header class="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-4 sm:px-6 md:hidden">
             <span class="font-bold">ResumeAI</span>
             <button id="menu-toggle" class="p-2 focus:outline-none">
                 <i data-lucide="menu" class="w-6 h-6"></i>
             </button>
         </header>
-        <div id="loading-overlay" class="absolute inset-0 bg-slate-50 z-50 hidden flex-col items-center justify-center">
-            <div class="relative w-24 h-24 mb-8">
+        <div id="loading-overlay" class="absolute inset-0 bg-slate-50 z-50 hidden flex-col items-center justify-center px-6 text-center">
+            <div class="relative w-16 h-16 sm:w-20 sm:h-20 mb-6">
                 <div class="absolute inset-0 border-4 border-slate-200 rounded-full"></div>
                 <div class="absolute inset-0 border-4 border-slate-900 rounded-full border-t-transparent animate-spin">
                 </div>
-                <i data-lucide="sparkles" class="absolute inset-0 m-auto w-8 h-8 text-slate-900 animate-pulse"></i>
+                <i data-lucide="sparkles" class="absolute inset-0 m-auto w-6 h-6 sm:w-7 sm:h-7 text-slate-900 animate-pulse"></i>
             </div>
-            <h2 class="text-2xl font-bold text-slate-900 mb-2" id="loading-title">Processing...</h2>
-            <p class="text-slate-500" id="loading-desc">Please wait while our AI works its magic.</p>
-            <div class="w-64 h-1.5 bg-slate-200 rounded-full mt-5 overflow-hidden">
+            <h2 class="text-xl sm:text-2xl font-bold text-slate-900 mb-2" id="loading-title">Processing...</h2>
+            <p class="text-sm sm:text-base text-slate-500 max-w-md break-words" id="loading-desc">Please wait while our AI works its magic.</p>
+            <div class="w-56 sm:w-64 h-1.5 bg-slate-200 rounded-full mt-5 overflow-hidden">
                 <div id="loading-progress" class="h-full bg-slate-900 transition-all duration-500 ease-out" style="width: 5%;"></div>
             </div>
         </div>
 
-        <div class="flex-1 overflow-y-auto p-6 lg:p-12">
+        <div class="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-12">
 
             <div id="view-wizard-container" class="page-view block">
                 <div id="progress-container" class="w-full max-w-3xl mx-auto mb-8 px-4">
@@ -134,9 +142,9 @@
 
                 <div class="mt-8 relative">
                     <div id="step-1" class="step-view max-w-2xl mx-auto animate-fade-in-up">
-                        <div class="text-center mb-8">
-                            <h2 class="text-3xl font-bold text-slate-900 tracking-tight">Upload your Master Resume</h2>
-                            <p class="text-slate-500 mt-2">We'll use this as the foundation to tailor for specific jobs.
+                        <div class="text-center mb-6 sm:mb-8">
+                            <h2 class="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">Upload your Master Resume</h2>
+                            <p class="text-sm sm:text-base text-slate-500 mt-2">We'll use this as the foundation to tailor for specific jobs.
                             </p>
                         </div>
 
@@ -158,16 +166,17 @@
                             <div class="flex items-start justify-between gap-3 mb-2">
                                 <div>
                                     <label for="model-select" class="text-sm font-semibold text-slate-900">AI model</label>
-                                    <p class="text-xs text-slate-500 mt-0.5">Hosted models run on our server. Open-source models download once and run locally on your laptop.</p>
+                                    <p class="text-xs text-slate-500 mt-0.5">Hosted models work on any device, including phones. Browser-local models need a desktop browser with WebGPU.</p>
                                 </div>
                                 <span class="model-location-badge hidden shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider"></span>
                             </div>
                             <select id="model-select"
-                                class="model-select w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none">
+                                class="model-select w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none">
                                 <option value="">Loading models...</option>
                             </select>
                             <p class="model-detail mt-2 text-xs leading-relaxed text-slate-500"></p>
                             <p class="model-status hidden mt-2 rounded-lg px-3 py-2 text-xs"></p>
+                            <p class="device-capability-note mt-2 text-[11px] leading-relaxed text-slate-500"></p>
                             <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
                                 <p class="text-[11px] text-slate-400">Bring your own OpenRouter, Mistral, or Azure OpenAI key. Keys stay in this browser and expire after 24 hours.</p>
                                 <button id="btn-open-byok" type="button"
@@ -241,8 +250,8 @@
                     </div>
 
                     <div id="step-2" class="step-view hidden max-w-2xl mx-auto animate-fade-in-up">
-                        <div class="text-center mb-8">
-                            <h2 class="text-3xl font-bold text-slate-900 tracking-tight">Paste the Job Description</h2>
+                        <div class="text-center mb-6 sm:mb-8">
+                            <h2 class="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">Paste the Job Description</h2>
                         </div>
                         <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-1">
                             <textarea id="jd-input" placeholder="Paste the job description here..."
@@ -263,9 +272,9 @@
                     </div>
 
                     <div id="step-3" class="step-view hidden max-w-2xl mx-auto animate-fade-in-up">
-                        <div class="text-center mb-8">
-                            <h2 class="text-3xl font-bold text-slate-900 tracking-tight">Answer a few evidence checks</h2>
-                            <p class="text-slate-500 mt-2">These help us avoid inventing metrics or project proof.</p>
+                        <div class="text-center mb-6 sm:mb-8">
+                            <h2 class="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">Answer a few evidence checks</h2>
+                            <p class="text-sm sm:text-base text-slate-500 mt-2">These help us avoid inventing metrics or project proof.</p>
                         </div>
                         <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-4">
                             <div id="clarifying-questions-step" class="space-y-3"></div>
@@ -299,7 +308,7 @@
                         </div>
 
                         <!-- Added 'h-[50vh] overflow-y-auto' to make it scrollable on mobile -->
-                        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-6 pb-4" id="template-grid">
+                        <div class="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-4 gap-3 md:gap-6 pb-4" id="template-grid">
                             <!-- Templates rendered here -->
                         </div>
 
@@ -325,6 +334,7 @@
                             </div>
                             <p class="model-detail mt-2 text-xs leading-relaxed text-slate-500"></p>
                             <p class="model-status hidden mt-2 rounded-lg px-3 py-2 text-xs"></p>
+                            <p class="device-capability-note mt-2 text-[11px] leading-relaxed text-slate-500"></p>
                             <button id="btn-open-byok-step4" type="button"
                                 class="btn-open-byok mt-3 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
                                 Use your own API key
@@ -343,14 +353,14 @@
 
                     <div id="step-5"
                         class="step-view hidden max-w-6xl mx-auto animate-fade-in-up h-[calc(100vh-160px)] flex flex-col">
-                        <div class="flex justify-between items-end mb-6 shrink-0">
+                        <div class="flex flex-col sm:flex-row sm:justify-between sm:items-end gap-3 mb-6 shrink-0">
                             <div>
-                                <h2 class="text-3xl font-bold text-slate-900 tracking-tight flex items-center">
+                                <h2 class="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight flex items-center">
                                     Review & Refine <i data-lucide="sparkles" class="w-6 h-6 ml-3 text-indigo-500"></i>
                                 </h2>
                                 <p id="review-job-title" class="text-sm text-slate-500 mt-1"></p>
                             </div>
-                            <div class="flex flex-wrap justify-end gap-2">
+                            <div class="flex flex-wrap justify-start sm:justify-end gap-2">
                                 <button
                                     class="btn-start-over px-4 py-2 text-sm font-medium rounded-lg bg-white border border-slate-300 hover:bg-slate-50">Start
                                     Over</button>
@@ -365,10 +375,10 @@
                             </div>
                         </div>
 
-                        <div class="flex-1 flex gap-6 overflow-hidden">
+                        <div class="flex-1 flex gap-6 overflow-hidden min-h-0">
                             <div
                                 class="w-full lg:w-2/3 flex flex-col bg-white rounded-xl border border-slate-200 shadow-sm overflow-y-auto">
-                                <div class="sticky top-0 bg-white border-b border-slate-100 p-4 flex justify-between items-center z-10">
+                                <div class="sticky top-0 bg-white border-b border-slate-100 p-3 sm:p-4 flex flex-wrap justify-between items-center gap-2 z-10">
                                     <h3 class="font-semibold text-slate-800 flex items-center"><i data-lucide="file-text" class="w-4 h-4 mr-2"></i> Tailored Content</h3>
                                     <div class="flex items-center space-x-3">
                                         
@@ -388,7 +398,7 @@
                                         </div>
                                     </div>
                                 </div>
-                                <div class="p-6 space-y-8 pb-12">
+                                <div class="p-4 sm:p-6 space-y-8 pb-12">
                                     <section>
                                         <div class="flex justify-between items-center mb-3">
                                             <h4 class="text-sm font-semibold uppercase">Professional Summary</h4>
@@ -481,9 +491,9 @@
         </div>
 
         <!-- NEW: Match Resume View -->
-            <div id="view-match-container" class="page-view hidden w-full h-full max-w-4xl mx-auto px-6">
-                <h2 class="text-3xl font-bold text-slate-900 mb-6">Match Resume</h2>
-                <div class="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
+            <div id="view-match-container" class="page-view hidden w-full h-full max-w-4xl mx-auto px-4 sm:px-6">
+                <h2 class="text-2xl sm:text-3xl font-bold text-slate-900 mb-6">Match Resume</h2>
+                <div class="bg-white rounded-xl border border-slate-200 p-4 sm:p-6 shadow-sm">
                     <p class="text-sm text-slate-500 mb-4">Paste a Job Description to see how well your currently loaded Master Resume matches (without rewriting it).</p>
                     
                     <textarea id="match-jd-input" placeholder="Paste the Job Description here..." class="w-full h-64 p-4 border border-slate-200 rounded-lg outline-none resize-none text-slate-700 mb-4 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"></textarea>
@@ -528,7 +538,7 @@
 
     <div id="byok-modal" class="fixed inset-0 z-50 hidden" role="dialog" aria-modal="true" aria-labelledby="byok-title">
         <div class="absolute inset-0 bg-slate-900/50" data-byok-close></div>
-        <div class="relative mx-auto mt-8 max-h-[88vh] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
+        <div class="relative mx-auto mt-4 sm:mt-8 max-h-[90vh] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-2xl bg-white p-4 sm:p-6 shadow-2xl">
             <div class="flex items-start justify-between gap-4">
                 <div>
                     <h3 id="byok-title" class="text-lg font-bold text-slate-900">Use your own API key</h3>
@@ -541,6 +551,8 @@
                 <button id="byok-close" type="button" aria-label="Close"
                     class="rounded-lg border border-slate-200 px-2.5 py-1 text-sm text-slate-500 hover:bg-slate-50">✕</button>
             </div>
+
+            <p id="byok-error" class="mt-3 hidden rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700" role="alert"></p>
 
             <div class="mt-5 space-y-4">
                 <section class="rounded-xl border border-slate-200 p-4" data-byok-provider="openrouter">

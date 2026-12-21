@@ -169,8 +169,20 @@ truthfulness guard, one-page fitting, and PDF/DOCX/ATS rendering.
 Requirements and caveats:
 
 * A WebGPU-capable desktop browser (recent Chrome, Edge, or Safari 18+) with
-  hardware acceleration enabled. If WebGPU is unavailable, the selector shows a
-  warning and explains how to fix it.
+  hardware acceleration enabled. Phones/tablets are intentionally blocked from
+  browser-local models because they usually lack enough GPU memory and stable
+  WebGPU; hosted models work normally on them. If WebGPU is unavailable or the
+  browser is using a software renderer (SwiftShader/llvmpipe), the selector
+  disables local options and explains why.
+* On desktops with 2 or fewer logical CPU threads or 4 GB or less reported RAM,
+  browser-local models are still selectable but show a low-power warning and
+  recommend Qwen2.5 1.5B or a hosted model. In-browser inference always uses
+  the GPU (WebGPU), never the CPU; for CPU-only machines use a hosted model or
+  a self-hosted Ollama endpoint.
+* x86_64 and arm64 desktops (for example Intel/AMD and Apple Silicon) both work
+  with browser-local models when WebGPU is available and the GPU has enough
+  memory. CPU architecture is shown for diagnostics only and does not gate
+  local models.
 * Models are cached by the browser after the first download (sizes above are
   approximate). All four use a 4,096-token context, so compact prompts are used
   automatically; very long resumes or job descriptions may need shortening.
@@ -188,6 +200,18 @@ Requirements and caveats:
 * OpenRouter returns the exact cost for each call. Free models report `$0`, even if the optional `OPENROUTER_*_COST_PER_1M` rates are set.
 * The displayed usage covers the generation request: job-description analysis, resume optimization, and the optional cover letter. Resume upload parsing is a separate request and is not included in that total.
 * Set `include_cover_letter: true` in a generate request to also produce a cover letter and cover-letter PDF.
+
+#### Device compatibility and proof
+
+See [`docs/LOCAL_AI_PROOF.md`](docs/LOCAL_AI_PROOF.md) for the full
+compatibility matrix, how low-CPU/low-RAM and x86_64/ARM64 detection work,
+what happens on phones, and an honest list of what the automated tests prove
+versus what still requires a physical device. The proof suites can be run with:
+
+```powershell
+node tests\test_local_ai_runtime.mjs
+.venv\Scripts\python.exe tests\proof_ui_devices.py
+```
 
 ### Bring your own API keys (BYOK)
 

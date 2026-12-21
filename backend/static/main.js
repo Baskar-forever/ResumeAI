@@ -20,11 +20,12 @@ const MAX_HISTORY_ITEMS = 10;
 
 let modelCatalog = null;
 let selectedModelId = '';
-let webgpuSupported = null;
-let webgpuCheckPromise = null;
+let deviceCapabilities = null;
+let deviceCapabilityPromise = null;
 let localLLM = null;
 let cachedLocalJd = null; // { key, value }
 let byokExpiryTimer = null;
+let toastTimer = null;
 
 const TEMPLATES = [
     { id: 'classic',      name: 'The Clean Classic', type: 'Professional',  color: 'bg-slate-100',  accent: '#111827' },
@@ -99,6 +100,51 @@ function setLoadingProgress(percent) {
     if (!loadingProgress) return;
     const clamped = Math.max(5, Math.min(100, Number(percent) || 5));
     loadingProgress.style.width = `${clamped}%`;
+}
+
+const TOAST_STYLES = {
+    error: 'border-red-200 bg-red-50 text-red-900',
+    warning: 'border-amber-200 bg-amber-50 text-amber-900',
+    info: 'border-slate-200 bg-white text-slate-800',
+    success: 'border-emerald-200 bg-emerald-50 text-emerald-900',
+};
+
+function hideToast() {
+    const el = document.getElementById('app-toast');
+    if (!el) return;
+    el.classList.add('hidden');
+    el.classList.remove('flex');
+    if (toastTimer) {
+        clearTimeout(toastTimer);
+        toastTimer = null;
+    }
+}
+
+function showToast(message, type = 'error', timeout = 9000) {
+    const el = document.getElementById('app-toast');
+    const textEl = document.getElementById('app-toast-text');
+    if (!el || !textEl) {
+        console.warn(message);
+        return;
+    }
+    textEl.textContent = String(message || '');
+    el.className = `fixed left-1/2 top-4 z-[200] flex w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 items-start gap-3 rounded-xl border px-4 py-3 text-sm shadow-lg ${TOAST_STYLES[type] || TOAST_STYLES.info}`;
+    el.setAttribute('role', type === 'error' ? 'alert' : 'status');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = null;
+    if (timeout > 0) toastTimer = setTimeout(hideToast, timeout);
+}
+
+function errorMessage(error, fallback) {
+    if (error && typeof error.message === 'string' && error.message.trim()) {
+        return error.message.trim();
+    }
+    return fallback;
+}
+
+function initToast() {
+    const closeBtn = document.getElementById('app-toast-close');
+    if (closeBtn) closeBtn.addEventListener('click', hideToast);
 }
 
 function safeStorageGet(key) {
@@ -286,8 +332,24 @@ function scheduleByokExpiry() {
     }, delay);
 }
 
+function showByokError(message) {
+    const el = document.getElementById('byok-error');
+    if (!el) {
+        if (message) showToast(message, 'warning');
+        return;
+    }
+    if (!message) {
+        el.textContent = '';
+        el.classList.add('hidden');
+        return;
+    }
+    el.textContent = String(message);
+    el.classList.remove('hidden');
+}
+
 function openByokModal() {
     const store = readByokStore();
+    showByokError('');
     const setValue = (id, value) => {
         const el = document.getElementById(id);
         if (el) el.value = value || '';
@@ -306,6 +368,7 @@ function openByokModal() {
     updateByokUI();
     const modal = document.getElementById('byok-modal');
     if (modal) modal.classList.remove('hidden');
+    if (typeof closeMobileSidebar === 'function') closeMobileSidebar();
 }
 
 function closeByokModal() {
@@ -319,19 +382,9 @@ async function refreshModelCatalog() {
     const catalog = await res.json();
     modelCatalog = catalog;
     const models = Array.isArray(modelCatalog.models) ? modelCatalog.models : [];
-    const ids = new Set(models.map((m) => m.id));
     const saved = safeStorageGet(MODEL_STORAGE_KEY);
-    if (selectedModelId && ids.has(selectedModelId)) {
-        // Keep the user's current selection across catalog refreshes.
-    } else if (saved && ids.has(saved)) {
-        selectedModelId = saved;
-    } else if (modelCatalog.default_model_id && ids.has(modelCatalog.default_model_id)) {
-        selectedModelId = modelCatalog.default_model_id;
-    } else if (models.length) {
-        selectedModelId = models[0].id;
-    } else {
-        selectedModelId = '';
-    }
+    const picked = pickModelSelection(models, { current: selectedModelId, saved });
+    selectedModelId = picked ? picked.id : '';
     populateModelSelects();
     updateModelUI();
     return catalog;
@@ -345,13 +398,13 @@ async function saveByokProvider(provider) {
     let entry;
     if (provider === 'openrouter') {
         const apiKey = value('byok-openrouter-key');
-        if (!apiKey) return alert('Enter your OpenRouter API key.');
+        if (!apiKey) return showByokError('Enter your OpenRouter API key.');
         entry = { api_key: apiKey };
         const model = value('byok-openrouter-model');
         if (model) entry.model = model;
     } else if (provider === 'mistral') {
         const apiKey = value('byok-mistral-key');
-        if (!apiKey) return alert('Enter your Mistral API key.');
+        if (!apiKey) return showByokError('Enter your Mistral API key.');
         entry = { api_key: apiKey };
         const model = value('byok-mistral-model');
         if (model) entry.model = model;
@@ -359,11 +412,11 @@ async function saveByokProvider(provider) {
         const apiKey = value('byok-azure-key');
         const endpoint = value('byok-azure-endpoint');
         const deployment = value('byok-azure-deployment');
-        if (!apiKey) return alert('Enter your Azure OpenAI API key.');
+        if (!apiKey) return showByokError('Enter your Azure OpenAI API key.');
         if (!azureEndpointLooksValid(endpoint)) {
-            return alert('Enter your Azure OpenAI endpoint as https://your-resource.openai.azure.com.');
+            return showByokError('Enter your Azure OpenAI endpoint as https://your-resource.openai.azure.com.');
         }
-        if (!deployment) return alert('Enter your Azure OpenAI deployment name.');
+        if (!deployment) return showByokError('Enter your Azure OpenAI deployment name.');
         entry = { api_key: apiKey, endpoint, deployment };
         const apiVersion = value('byok-azure-api-version');
         if (apiVersion) entry.api_version = apiVersion;
@@ -374,8 +427,9 @@ async function saveByokProvider(provider) {
     const store = readByokStore();
     store.providers[provider] = entry;
     if (!writeByokStore(store)) {
-        return alert('Could not save the key in this browser. Storage may be blocked or full.');
+        return showByokError('Could not save the key in this browser. Storage may be blocked or full.');
     }
+    showByokError('');
     updateByokUI();
     scheduleByokExpiry();
     try {
@@ -454,12 +508,137 @@ function isBrowserModel(model = getSelectedModel()) {
     return Boolean(model && model.provider === 'browser');
 }
 
+// --- Device capability helpers (mobile / low-CPU / WebGPU) ---
+function isMobileDevice() {
+    if (deviceCapabilities) return Boolean(deviceCapabilities.mobile);
+    if (window.ResumeAILocal && typeof window.ResumeAILocal.isMobileUserAgent === 'function') {
+        try {
+            return window.ResumeAILocal.isMobileUserAgent();
+        } catch {
+            // fall through to UA check
+        }
+    }
+    return /Android|iPhone|iPad|iPod|Mobile|Windows Phone/i.test(navigator.userAgent || '');
+}
+
+function fallbackCapabilities() {
+    const mobile = isMobileDevice();
+    return {
+        mobile,
+        webgpu: false,
+        webgpuReason: 'capability check unavailable',
+        gpuName: '',
+        softwareRenderer: false,
+        architecture: 'unknown',
+        cpuThreads: Number(navigator.hardwareConcurrency) || 0,
+        memoryGb: Number(navigator.deviceMemory) || 0,
+        lowPower: false,
+        localModelSupport: {
+            level: 'blocked',
+            allowed: false,
+            limited: false,
+            reason: mobile
+                ? 'Phones and tablets usually have too little GPU memory and mobile browsers often lack stable WebGPU. Hosted models work normally on this device — browser-local models need a desktop browser.'
+                : 'WebGPU is not available in this browser. Use a recent desktop Chrome, Edge, or Safari 18+ with hardware acceleration enabled, or choose a server model.',
+        },
+        summary: mobile ? 'Phone/tablet · WebGPU unavailable' : 'WebGPU unavailable',
+    };
+}
+
+function localModelBlockReason(caps = deviceCapabilities) {
+    if (caps && caps.localModelSupport && caps.localModelSupport.level === 'blocked') {
+        return caps.localModelSupport.reason;
+    }
+    if (!caps && isMobileDevice()) {
+        return 'Phones and tablets usually have too little GPU memory and mobile browsers often lack stable WebGPU. Hosted models work normally on this device — browser-local models need a desktop browser.';
+    }
+    return '';
+}
+
+function localModelLimitedReason(caps = deviceCapabilities) {
+    if (caps && caps.localModelSupport && caps.localModelSupport.level === 'limited') {
+        return caps.localModelSupport.reason;
+    }
+    return '';
+}
+
+function isModelSelectable(model, caps = deviceCapabilities) {
+    if (!model) return false;
+    if (!isBrowserModel(model)) return true;
+    return !localModelBlockReason(caps);
+}
+
+function pickModelSelection(models, options = {}) {
+    if (!Array.isArray(models) || !models.length) return null;
+    const byId = (id) => (id ? models.find((m) => m.id === id) : null);
+    const current = byId(options.current);
+    if (current && isModelSelectable(current)) return current;
+    const saved = byId(options.saved);
+    if (saved && isModelSelectable(saved)) return saved;
+    const preferred = byId(modelCatalog && modelCatalog.default_model_id);
+    if (preferred && isModelSelectable(preferred)) return preferred;
+    const server = models.find((m) => !isBrowserModel(m) && isModelSelectable(m));
+    if (server) return server;
+    const anySelectable = models.find((m) => isModelSelectable(m));
+    if (anySelectable) return anySelectable;
+    return current || saved || preferred || models[0];
+}
+
+function applyCapabilitySelection() {
+    if (!modelCatalog) return;
+    const models = modelCatalog.models || [];
+    const current = models.find((m) => m.id === selectedModelId);
+    if (current && isModelSelectable(current)) return;
+    const replacement = pickModelSelection(models, { current: selectedModelId, saved: null });
+    if (replacement && replacement.id !== selectedModelId) {
+        selectedModelId = replacement.id;
+        cachedLocalJd = null;
+        safeStorageSet(MODEL_STORAGE_KEY, selectedModelId);
+        if (!isBrowserModel(replacement)) {
+            const blocked = deviceCapabilities && deviceCapabilities.localModelSupport;
+            const isMobile = Boolean(deviceCapabilities && deviceCapabilities.mobile);
+            const msg = isMobile
+                ? 'Hosted model selected: browser-local models are not supported on phones/tablets.'
+                : 'Hosted model selected: browser-local models need a desktop browser with WebGPU.';
+            if (blocked) showToast(msg, 'info', 7000);
+        }
+    }
+}
+
+function buildDeviceNote(caps) {
+    if (!caps) return 'Checking this device’s browser support for local AI models...';
+    const level = caps.localModelSupport ? caps.localModelSupport.level : 'blocked';
+    let verdict;
+    if (level === 'blocked') {
+        verdict = caps.mobile
+            ? 'Hosted models work normally here; browser-local models are disabled on phones/tablets.'
+            : 'Hosted models work normally here; browser-local models are disabled on this device.';
+    } else if (level === 'limited') {
+        verdict = 'Browser-local models can run but will be slow on this device.';
+    } else {
+        verdict = 'Browser-local models can run on this device.';
+    }
+    return `This device: ${caps.summary}. ${verdict}`;
+}
+
+function updateDeviceNotes() {
+    document.querySelectorAll('.device-capability-note').forEach((el) => {
+        el.textContent = buildDeviceNote(deviceCapabilities);
+    });
+}
+
 function formatModelOption(model) {
     const bits = [];
     if (isBrowserModel(model)) {
         bits.push(model.cost || 'Free');
         if (model.download_mb) bits.push(`~${(model.download_mb / 1000).toFixed(1)} GB download`);
-        if (webgpuSupported === false) bits.push('WebGPU required');
+        if (localModelBlockReason()) {
+            if (deviceCapabilities && deviceCapabilities.mobile) bits.push('desktop only');
+            else if (deviceCapabilities && deviceCapabilities.softwareRenderer) bits.push('software GPU only');
+            else bits.push('WebGPU required');
+        } else if (localModelLimitedReason()) {
+            bits.push('slow on this device');
+        }
     } else {
         bits.push(model.cost || 'Server');
         if (model.location === 'server' && model.provider === 'local') bits.push('local server');
@@ -473,14 +652,20 @@ function buildModelDetail(model) {
     if (isBrowserModel(model)) {
         const gb = ((model.vram_mb || 0) / 1024).toFixed(1);
         const download = ((model.download_mb || 0) / 1000).toFixed(1);
-        return `${model.provider_label} · ${model.cost} · private, runs on your laptop. ${model.description} Needs about ${gb} GB GPU memory and a one-time ~${download} GB download (cached in your browser afterwards). Requires WebGPU.`;
+        const description = String(model.description || '').trim();
+        const prose = description && !/[.!?]$/.test(description) ? `${description}.` : description;
+        return `${model.provider_label} · ${model.cost} · private, runs in this browser. ${prose} Needs about ${gb} GB GPU memory (WebGPU) and a one-time ~${download} GB download cached in your browser.`.trim();
     }
+    const hosting = model.provider === 'local' ? 'self-hosted on this server' : 'hosted on our server';
     const bits = [
         model.using_user_key
             ? `${model.provider_label} · ${model.cost} · uses your own API key (stored in this browser, expires after 24h)`
-            : `${model.provider_label} · ${model.cost} · runs on our server`,
+            : `${model.provider_label} · ${model.cost} · ${hosting}`,
     ];
-    if (model.description) bits.push(model.description);
+    if (model.description) {
+        const description = String(model.description).trim();
+        bits.push(/[.!?]$/.test(description) ? description : `${description}.`);
+    }
     if (model.context_window) bits.push(`${model.context_window.toLocaleString()}-token context.`);
     return bits.join(' ');
 }
@@ -489,16 +674,21 @@ function populateModelSelects() {
     if (!modelCatalog) return;
     const server = (modelCatalog.models || []).filter((m) => !isBrowserModel(m));
     const browser = (modelCatalog.models || []).filter((m) => isBrowserModel(m));
+    const blockedLocal = Boolean(localModelBlockReason());
     let html = '';
     if (server.length) {
-        html += `<optgroup label="Hosted on our server">${server.map((m) =>
+        html += `<optgroup label="Hosted (works on phones and low-CPU devices)">${server.map((m) =>
             `<option value="${escapeHtml(m.id)}">${escapeHtml(formatModelOption(m))}</option>`
         ).join('')}</optgroup>`;
     }
     if (browser.length) {
-        html += `<optgroup label="On your laptop — open source, private, free">${browser.map((m) =>
-            `<option value="${escapeHtml(m.id)}">${escapeHtml(formatModelOption(m))}</option>`
-        ).join('')}</optgroup>`;
+        const groupLabel = blockedLocal
+            ? 'Browser-local — requires a desktop with WebGPU'
+            : 'On your laptop — open source, private, free';
+        html += `<optgroup label="${groupLabel}">${browser.map((m) => {
+            const disabled = blockedLocal && server.length ? ' disabled' : '';
+            return `<option value="${escapeHtml(m.id)}"${disabled}>${escapeHtml(formatModelOption(m))}</option>`;
+        }).join('')}</optgroup>`;
     }
     modelSelects.forEach((select) => {
         select.innerHTML = html || '<option value="">Server default model</option>';
@@ -531,9 +721,9 @@ function updateModelUI() {
 
     let statusText = '';
     if (model) {
-        if (isBrowserModel(model) && webgpuSupported === false) {
-            statusText = 'WebGPU is not available in this browser. Use a recent desktop Chrome, Edge, or Safari 18+ with hardware acceleration enabled, or pick a server model.';
-        } else if (!isBrowserModel(model) && model.status && model.status !== 'ready') {
+        if (isBrowserModel(model)) {
+            statusText = localModelBlockReason() || localModelLimitedReason() || '';
+        } else if (model.status && model.status !== 'ready') {
             statusText = model.status_reason || 'This server model is rate-limited and cooling down. Pick another model, wait a few minutes, or use a local model.';
         }
     }
@@ -543,13 +733,22 @@ function updateModelUI() {
             el.className = 'model-status hidden';
         } else {
             el.textContent = statusText;
-            el.className = 'model-status mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900';
+            el.className = 'model-status mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900';
         }
     });
+
+    updateDeviceNotes();
 }
 
 function selectModelById(nextId) {
     if (!nextId || nextId === selectedModelId) return;
+    const nextModel = ((modelCatalog && modelCatalog.models) || []).find((m) => m.id === nextId);
+    const blockReason = nextModel && isBrowserModel(nextModel) ? localModelBlockReason() : '';
+    if (blockReason) {
+        showToast(blockReason, 'warning', 9000);
+        updateModelUI();
+        return;
+    }
     selectedModelId = nextId;
     cachedLocalJd = null;
     safeStorageSet(MODEL_STORAGE_KEY, selectedModelId);
@@ -560,34 +759,38 @@ modelSelects.forEach((select) => {
     select.addEventListener('change', () => selectModelById(select.value));
 });
 
-async function detectWebGPUSupport() {
-    if (webgpuSupported !== null) return webgpuSupported;
-    if (webgpuCheckPromise) return webgpuCheckPromise;
-    if (!window.ResumeAILocal || typeof window.ResumeAILocal.checkWebGPUSupport !== 'function') {
-        webgpuSupported = false;
-        return false;
+function ensureDeviceCapabilities() {
+    if (deviceCapabilities) return Promise.resolve(deviceCapabilities);
+    if (deviceCapabilityPromise) return deviceCapabilityPromise;
+    if (!window.ResumeAILocal || typeof window.ResumeAILocal.detectDeviceCapabilities !== 'function') {
+        deviceCapabilities = fallbackCapabilities();
+        return Promise.resolve(deviceCapabilities);
     }
-    webgpuCheckPromise = (async () => {
+    deviceCapabilityPromise = (async () => {
         try {
-            webgpuSupported = await window.ResumeAILocal.checkWebGPUSupport();
-        } catch {
-            webgpuSupported = false;
+            deviceCapabilities = await window.ResumeAILocal.detectDeviceCapabilities();
+        } catch (err) {
+            console.warn('Device capability check failed:', err);
+            deviceCapabilities = fallbackCapabilities();
         }
-        webgpuCheckPromise = null;
-        if (modelCatalog) populateModelSelects();
+        deviceCapabilityPromise = null;
+        if (modelCatalog) {
+            applyCapabilitySelection();
+            populateModelSelects();
+        }
         updateModelUI();
-        return webgpuSupported;
+        return deviceCapabilities;
     })();
-    return webgpuCheckPromise;
+    return deviceCapabilityPromise;
 }
 
 async function initModelSelector() {
+    initToast();
     initByokUI();
+    updateDeviceNotes();
     try {
         await refreshModelCatalog();
         scheduleByokExpiry();
-        // Check WebGPU in the background so the selector stays fast.
-        detectWebGPUSupport();
     } catch (err) {
         modelSelects.forEach((select) => {
             select.innerHTML = '<option value="">Server default model</option>';
@@ -597,6 +800,14 @@ async function initModelSelector() {
             el.textContent = 'Could not load the model list. The server default model will be used.';
         });
         console.warn('Model catalog failed to load:', err);
+    }
+    try {
+        await ensureDeviceCapabilities();
+        applyCapabilitySelection();
+        if (modelCatalog) populateModelSelects();
+        updateModelUI();
+    } catch (err) {
+        console.warn('Device capability check failed:', err);
     }
 }
 
@@ -624,9 +835,13 @@ async function runLocalPrompt(spec, options = {}) {
     if (loadingDesc) loadingDesc.textContent = `Preparing ${model.label} on your laptop...`;
     setLoadingProgress(start);
 
-    const supported = await detectWebGPUSupport();
-    if (!supported) {
-        throw new Error('WebGPU is not available in this browser. Use a recent desktop Chrome, Edge, or Safari 18+ with hardware acceleration, or pick a server model.');
+    const caps = await ensureDeviceCapabilities();
+    const blockReason = localModelBlockReason(caps);
+    if (blockReason) {
+        throw new Error(blockReason);
+    }
+    if (!model.model) {
+        throw new Error('This browser-local model is missing its runtime model id. Pick another model.');
     }
 
     const promptRes = await fetch('/api/ai/prompts', withAICredentials({
@@ -638,19 +853,21 @@ async function runLocalPrompt(spec, options = {}) {
     const prompt = await promptRes.json();
 
     const local = ensureLocalRuntime();
+    const progressForModelLoad = (label) => (info) => {
+        const pct = Math.max(0, Math.min(1, Number(info && info.progress) || 0));
+        setLoadingProgress(start + (end - start) * 0.65 * pct);
+        if (loadingDesc) {
+            const detail = info && info.text ? ` — ${info.text}` : '';
+            loadingDesc.textContent = `${label} ${model.label} (${Math.round(pct * 100)}%)${detail}`;
+        }
+    };
     if (!local.isLoaded(model.model)) {
         const downloadGb = ((model.download_mb || 0) / 1000).toFixed(1);
-        if (loadingDesc) loadingDesc.textContent = `Downloading ${model.label} once (about ${downloadGb} GB). It stays cached in this browser for next time.`;
-        await local.ensureModel(model.model, (info) => {
-            const pct = Math.max(0, Math.min(1, Number(info && info.progress) || 0));
-            setLoadingProgress(start + (end - start) * 0.65 * pct);
-            if (loadingDesc) {
-                const detail = info && info.text ? ` — ${info.text}` : '';
-                loadingDesc.textContent = `Downloading ${model.label} (${Math.round(pct * 100)}%)${detail}`;
-            }
-        }).catch((err) => {
-            throw err instanceof Error ? err : new Error(String(err));
-        });
+        if (loadingDesc) loadingDesc.textContent = `Preparing ${model.label} (~${downloadGb} GB download once; cached in this browser afterwards)...`;
+        await local.ensureModel(model.model, progressForModelLoad('Downloading'));
+        if (!local.isLoaded(model.model)) {
+            throw new Error('The local model did not stay loaded on this device. It may have run out of GPU memory — pick Qwen2.5 1.5B or a hosted model.');
+        }
         if (loadingDesc) loadingDesc.textContent = `Running ${model.label} on your laptop...`;
         setLoadingProgress(start + (end - start) * 0.7);
     } else if (loadingDesc) {
@@ -660,10 +877,13 @@ async function runLocalPrompt(spec, options = {}) {
     if (loadingTitle) loadingTitle.textContent = `${stage} (local model)`;
     try {
         return await local.chatJson({
+            modelId: model.model,
+            contextWindow: model.context_window || 4096,
             systemPrompt: prompt.system_prompt,
             userPrompt: prompt.user_prompt,
             temperature: prompt.temperature,
             maxTokens: prompt.max_tokens,
+            onModelProgress: progressForModelLoad('Reloading'),
             onToken: (text, chunks) => {
                 if (loadingDesc) {
                     loadingDesc.textContent = `Running ${model.label} on your laptop... (${chunks} tokens)`;
@@ -781,12 +1001,8 @@ document.getElementById('nav-wizard').addEventListener('click', (e) => { e.preve
 document.getElementById('nav-applications').addEventListener('click', (e) => { e.preventDefault(); switchView('view-applications-container'); });
 document.getElementById('nav-match').addEventListener('click', (e) => { e.preventDefault(); switchView('view-match-container'); });
 
-const menuToggle = document.getElementById('menu-toggle');
-if (menuToggle) {
-    menuToggle.addEventListener('click', () => {
-        document.getElementById('sidebar').classList.toggle('-translate-x-full');
-    });
-}
+// The mobile menu button is wired in ui.html so it toggles once (the inline
+// handler also closes the sidebar when tapping outside or picking a link).
 
 // --- Wizard Navigation ---
 function updateView() {
@@ -922,11 +1138,11 @@ function acceptResumeFile(file) {
     const name = (file.name || '').toLowerCase();
     const allowed = ['.pdf', '.docx', '.txt', '.md'];
     if (!allowed.some(ext => name.endsWith(ext))) {
-        alert('Please choose a PDF, DOCX, or TXT file.');
+        showToast('Please choose a PDF, DOCX, or TXT file.', 'warning');
         return;
     }
     if (file.size > 5 * 1024 * 1024) {
-        alert('That file is larger than 5MB. Please choose a smaller file.');
+        showToast('That file is larger than 5MB. Please choose a smaller file.', 'warning');
         return;
     }
 
@@ -1061,11 +1277,11 @@ btnNext1.addEventListener('click', async () => {
     const pastedText = resumeTextInput ? resumeTextInput.value.trim() : '';
     if (resumeInputMode === 'paste') {
         if (pastedText.length < 50) {
-            alert('Please paste at least a few lines of your resume.');
+            showToast('Please paste at least a few lines of your resume.', 'warning');
             return;
         }
     } else if (!fileInput.files[0]) {
-        alert('Please choose a resume file first.');
+        showToast('Please choose a resume file first.', 'warning');
         return;
     }
 
@@ -1116,7 +1332,7 @@ btnNext1.addEventListener('click', async () => {
         currentStep = 2;
         updateView();
     } catch (error) {
-        alert('Upload failed: ' + error.message);
+        showToast(errorMessage(error, 'Could not process your resume. Please try again.'), 'error');
     } finally {
         hideLoading();
     }
@@ -1139,7 +1355,7 @@ btnNext2.addEventListener('click', () => {
 
 async function loadClarifyingQuestions() {
     if (!globalResumeData) {
-        alert('Please load your resume first.');
+        showToast('Please load your resume first.', 'warning');
         currentStep = 1;
         updateView();
         return;
@@ -1186,7 +1402,7 @@ async function loadClarifyingQuestions() {
         renderProjectLinkInputs();
         updateView();
     } catch (error) {
-        alert('Could not load clarification questions: ' + error.message);
+        showToast(errorMessage(error, 'Could not load clarification questions. Please try again.'), 'error');
         if (clarifyingQuestionsStep) {
             clarifyingQuestionsStep.innerHTML = '<p class="text-sm text-red-600">Could not load questions. You can still continue or go back and try again.</p>';
         }
@@ -1436,7 +1652,7 @@ async function generateWithProgress(payload, options = {}) {
 
 btnNext4.addEventListener('click', async () => {
     if (!globalResumeData) {
-        alert('Please load your resume first.');
+        showToast('Please load your resume first.', 'warning');
         currentStep = 1;
         updateView();
         return;
@@ -1531,7 +1747,7 @@ btnNext4.addEventListener('click', async () => {
         renderReviewData(data);
         updateView();
     } catch (error) {
-        alert('Generation failed: ' + error.message);
+        showToast(errorMessage(error, 'Generation failed. Please try again.'), 'error');
     } finally {
         hideLoading();
     }
@@ -1821,7 +2037,7 @@ function triggerDownload(base64Data, candidateName, options = {}) {
 
 btnDownload.addEventListener('click', () => {
     if (!generatedPdfBase64) {
-        alert('No PDF is ready yet. Please generate your resume first.');
+        showToast('No PDF is ready yet. Please generate your resume first.', 'warning');
         return;
     }
     triggerDownload(generatedPdfBase64, generatedCandidateName);
@@ -1830,7 +2046,7 @@ btnDownload.addEventListener('click', () => {
 if (btnDownloadDocx) {
     btnDownloadDocx.addEventListener('click', () => {
         if (!generatedDocxBase64) {
-            alert('No DOCX is ready yet. Please generate your resume first.');
+            showToast('No DOCX is ready yet. Please generate your resume first.', 'warning');
             return;
         }
         triggerDownload(generatedDocxBase64, generatedCandidateName, {
@@ -1954,11 +2170,11 @@ document.getElementById('applications-table-body')?.addEventListener('click', (e
 window.downloadFromHistory = function(id) {
     const item = readHistory().find(h => String(h.id) === String(id));
     if (!item) {
-        alert('That application could not be found.');
+        showToast('That application could not be found.', 'warning');
         return;
     }
     if (!item.pdf) {
-        alert('This PDF is no longer stored in your browser. Please generate the resume again to download it.');
+        showToast('This PDF is no longer stored in your browser. Please generate the resume again to download it.', 'info');
         return;
     }
     triggerDownload(item.pdf, item.name);
@@ -1981,12 +2197,12 @@ function renderMasterResume() {
 // --- Match Resume Page Logic ---
 document.getElementById('btn-run-match').addEventListener('click', async () => {
     if (!globalResumeData) {
-        alert("Please load your Master Resume in the 'Tailored Resume' tab first!");
+        showToast("Please load your Master Resume in the 'Tailored Resume' tab first!", 'warning');
         return;
     }
     const jd = document.getElementById('match-jd-input').value.trim();
     if (jd.length < 50) {
-        alert('Job description is too short. Paste at least a few lines.');
+        showToast('Job description is too short. Paste at least a few lines.', 'warning');
         return;
     }
 
@@ -2031,7 +2247,7 @@ document.getElementById('btn-run-match').addEventListener('click', async () => {
         document.getElementById('match-page-badge').textContent =
             data.evaluation?.keyword_analysis?.fit_level || 'Calculated';
     } catch (e) {
-        alert('Error calculating match: ' + e.message);
+        showToast(errorMessage(e, 'Could not calculate the match score. Please try again.'), 'error');
     } finally {
         if (useLocal) hideLoading();
         btn.disabled = false;

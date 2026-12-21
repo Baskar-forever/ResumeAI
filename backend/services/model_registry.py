@@ -38,7 +38,7 @@ BROWSER_MODELS: list[dict] = [
         "context_window": 4096,
         "speed": "Fast",
         "quality": "Basic",
-        "description": "Smallest and fastest local option for older laptops. Downloads once, works offline, and may simplify very long resumes.",
+        "description": "Smallest and fastest local option for older laptops. Downloads once and works offline.",
     },
     {
         "id": "browser:llama-3.2-3b",
@@ -55,7 +55,7 @@ BROWSER_MODELS: list[dict] = [
         "context_window": 4096,
         "speed": "Medium",
         "quality": "Good",
-        "description": "Balanced local model for laptops with about 3 GB of available GPU memory.",
+        "description": "Balanced local quality for laptops with a mid-range GPU.",
     },
     {
         "id": "browser:phi-3.5-mini",
@@ -72,7 +72,7 @@ BROWSER_MODELS: list[dict] = [
         "context_window": 4096,
         "speed": "Medium",
         "quality": "Good",
-        "description": "Microsoft's compact instruct model, strong at structured JSON output. Needs about 5.5 GB of GPU memory.",
+        "description": "Microsoft's compact instruct model, strong at structured JSON output.",
     },
     {
         "id": "browser:deepseek-r1-7b",
@@ -89,7 +89,7 @@ BROWSER_MODELS: list[dict] = [
         "context_window": 4096,
         "speed": "Slow",
         "quality": "Strong",
-        "description": "Open-source DeepSeek reasoning model distilled into Qwen 7B. Best local quality, but needs about 6 GB of GPU memory and a one-time ~4.5 GB download.",
+        "description": "Open-source reasoning model distilled into Qwen 7B. Best local quality, slowest local option.",
     },
 ]
 
